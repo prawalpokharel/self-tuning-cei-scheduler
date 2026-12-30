@@ -1,4 +1,4 @@
-"""Failures the scheduler was not designed around (extends e4b).
+"""Failure test for the central tier, the other racks and random nodes (extends e4b).
 
 e4b fails exactly the high-centrality tier that CEI avoids. This script fails
 the same number of nodes (8 of 40) at the same epoch, but also as
@@ -39,6 +39,14 @@ def scenarios(window):
         yield 'random', k, tuple(int(x) for x in rng.choice(n, RACK, replace=False))
 
 
+def day_ci(diff, reps=5000):
+    """95% bootstrap interval for a per-window difference, resampling trace days
+    (windows 2k and 2k+1 are two subsamples of the same day)."""
+    day = diff.groupby(diff.index // 2).mean().to_numpy()
+    draws = np.random.default_rng(0).integers(0, len(day), (reps, len(day)))
+    return np.percentile(day[draws].mean(axis=1), [2.5, 97.5])
+
+
 def one(task):
     i, jobs, kind, k, nodes, policy = task
     cls, kw = POLICIES[policy]
@@ -46,7 +54,7 @@ def one(task):
             cluster=Cluster(fail_nodes=nodes), **kw)
     return dict(window=i, scenario=kind, instance=k, policy=policy,
                 load_failed=r['load_failed_pre'], jobs_lost=r['jobs_lost'],
-                gpu_h_lost=r['lost_gpu_h_done'], gpu_h_unfinished=r['lost_gpu_h_left'])
+                gpu_h_lost=r['gpu_h_lost'], gpu_h_unfinished=r['gpu_h_unfinished'])
 
 
 def main():
@@ -60,9 +68,14 @@ def main():
     # average instances within a window first, so each window has equal weight
     per = df.groupby(['scenario', 'policy', 'window'], sort=False)[cols].mean()
     print(per.groupby(['scenario', 'policy'], sort=False).mean().round(1).to_string())
-    print("\nWindows (of 10) where CEI-adaptive loses less than spread:")
-    cei, spr = (per.xs(p, level='policy') for p in ('CEI-adaptive (full)', 'spread'))
-    print((cei < spr).groupby('scenario', sort=False).sum().to_string())
+    per = per.sort_index()
+    print("\nCEI-adaptive minus the other policy: mean [95% interval over days]")
+    for kind in ('central', 'rack', 'random'):
+        for other in ('spread', 'bin-packing'):
+            diff = per.loc[kind, 'CEI-adaptive (full)'] - per.loc[kind, other]
+            print(f"{kind:8s}{other:12s}", *(
+                "{}: {:+.1f} [{:.1f}, {:.1f}]".format(c, diff[c].mean(), *day_ci(diff[c]))
+                for c in cols[1:]), sep='  ')
 
 
 if __name__ == '__main__':

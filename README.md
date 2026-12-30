@@ -25,13 +25,13 @@ Iverson Cloud).
     - `tuned` &rarr; synthetic scheduler comparison (the "tuned on synthetic" point)
     - `convergence` &rarr; Section VI-C convergence readout (prints)
     - `sensitivity` &rarr; Table III (clip-floor / dead-band sweep) &rarr; `results/e6_sensitivity.csv`
-- `experiments/failure_scenarios.py` — extends the `e4` failure test to racks and
-  random nodes that CEI is not designed around, and reports GPU-hours lost next
-  to jobs lost (`results/e7_failure_scenarios.csv`). When the central tier fails,
-  CEI-adaptive loses far fewer jobs than spread (3.6 vs 18.7) but not fewer
-  GPU-hours of completed work (104 vs 88, a difference within noise), because the
-  jobs it places there are few and large. When another rack fails, it loses more
-  jobs than spread (18.5 vs 14.7) and similar GPU-hours (67 vs 70).
+- `experiments/failure_scenarios.py` — not in the paper. Repeats the `e4` failure
+  test on the four other 8-node racks and on random sets of 8 nodes, and reports
+  GPU-hours lost next to jobs lost (`results/e7_failure_scenarios.csv`). When the
+  central tier fails, CEI-adaptive loses fewer jobs than spread (3.6 vs 18.7), but
+  the jobs are larger and the GPU-hours lost are not lower (104 vs 88 for spread
+  and 46 for bin-packing). When another rack fails, it loses more jobs than spread
+  (18.5 vs 14.7).
 - `experiments/make_figures.py` — regenerates the four figures from the result
   CSVs: `python experiments/make_figures.py`
 - `results/` — CSV output of every experiment (10 paired replications; the means

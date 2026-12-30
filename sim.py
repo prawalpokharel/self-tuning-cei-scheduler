@@ -258,7 +258,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     used = np.zeros(cl.n_nodes); T = np.zeros(cl.n_nodes)
     running, queue, done = [], [], []
     ts_migr = []; lam_traj = []; load_central_pre = None; jobs_lost = 0
-    load_failed_pre = None; lost_gpu_h_done = lost_gpu_h_left = 0.0
+    load_failed_pre = None; gpu_h_lost = gpu_h_unfinished = 0.0
     energy_wh = 0.0; carbon_g = 0.0; migrations = 0
     viol_epochs = 0; thermal_var = []; epochs_run = 0
     cool_excess = 0.0
@@ -273,9 +273,9 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             load_failed_pre = 100.0 * used[failed].sum() / tot if tot > 0 else 0.0
             dead = [j for j in running if j.node in failed]
             jobs_lost = len(dead)
-            # GPU-hours already computed and thrown away / still owed at the failure
-            lost_gpu_h_done = sum(j.demand * (j.duration - j.remaining) for j in dead) * EPOCH_H
-            lost_gpu_h_left = sum(j.demand * j.remaining for j in dead) * EPOCH_H
+            # GPU-hours already spent on the lost jobs, and what they still had to run
+            gpu_h_lost = sum(j.demand * (t - j.start) for j in dead) * EPOCH_H
+            gpu_h_unfinished = sum(j.demand * j.remaining for j in dead) * EPOCH_H
             for j in dead:
                 running.remove(j)
             used[failed] = 0.0; T[failed] = 0.0
@@ -357,7 +357,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 ts_migr=ts_migr if record_ts else None,
                 load_central_pre=load_central_pre, jobs_lost=jobs_lost,
                 load_failed_pre=load_failed_pre,
-                lost_gpu_h_done=lost_gpu_h_done, lost_gpu_h_left=lost_gpu_h_left)
+                gpu_h_lost=gpu_h_lost, gpu_h_unfinished=gpu_h_unfinished)
 
 SCHEDULERS = {
     'bin-packing': (BinPacking, {}),
