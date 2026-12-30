@@ -6,9 +6,9 @@ back, or for an empty node's standby draw. This script adds
     any scheduling decision, so they are applied to the run's counters.
   - migration downtime: progress lost per move while the GPUs stay held. This
     does change the run, so it is simulated.
-The cost levels are illustrative assumptions, not measurements. The break-even
-column needs none of them: it is the energy per migration at which a policy's
-saving over spread disappears.
+The cost levels are illustrative assumptions, not measurements. Migration energy
+is charged per move or per GPU moved, because the policies move jobs of very
+different sizes and the choice of unit changes the comparison.
 
     python experiments/migration_costs.py       # run from the repo root
 
@@ -20,16 +20,20 @@ from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ".")
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS, workloads  # noqa: E402
 from philly_adapter import load_philly  # noqa: E402
 from sim import CEI, EPOCH_H, BinPacking, Cluster, EnergyOnly, Spread, run  # noqa: E402
 
-DOWNTIME_MIN = [0.0, 1.0, 5.0]
-# label: (Wh per migration, Wh per node start, W standby per empty node)
-COSTS = {'free (paper)': (0, 0, 0), 'migration 25 Wh': (25, 0, 0),
-         'migration 100 Wh': (100, 0, 0), 'node start 100 Wh': (0, 100, 0),
-         'standby 100 W': (0, 0, 100), 'all: 25 Wh, 100 Wh, 100 W': (25, 100, 100)}
+DOWNTIME_MIN = [0.0, 5.0]       # whole epochs, so no rounding
+# label: (Wh per migration, Wh per GPU migrated, Wh per node start, W per empty node)
+COSTS = {'free (paper)': (0, 0, 0, 0), '25 Wh/migration': (25, 0, 0, 0),
+         '100 Wh/migration': (100, 0, 0, 0), '25 Wh/GPU migrated': (0, 25, 0, 0),
+         '50 Wh/GPU migrated': (0, 50, 0, 0), '100 Wh/node start': (0, 0, 100, 0),
+         '100 W standby': (0, 0, 0, 100)}
+COUNTS = ['migrations_per_job', 'gpus_migrated_per_job', 'node_starts_per_job',
+          'empty_node_h_per_job']
 POLICIES = {'spread': (Spread, {}), 'bin-packing': (BinPacking, {}),
             'energy-only': (EnergyOnly, {}),
             'CEI-static-0.65': (CEI, dict(lam=0.65)),
@@ -45,6 +49,7 @@ def one(task):
     return dict(window=i, downtime_min=down, policy=policy, jobs_done=n,
                 energy_per_job=r['energy_per_job'], sla_viol=r['sla_viol'],
                 migrations_per_job=r['migrations'] / n,
+                gpus_migrated_per_job=r['gpus_migrated'] / n,
                 node_starts_per_job=r['node_starts'] / n,
                 empty_node_h_per_job=r['empty_node_epochs'] * EPOCH_H / n)
 
@@ -57,18 +62,30 @@ def main():
         df = pd.DataFrame(pool.map(one, tasks, chunksize=2))
     df.to_csv('results/e9_migration_costs.csv', index=False)
 
-    m = df.groupby(['downtime_min', 'policy'], sort=False).mean(numeric_only=True)
-    print(m.drop(columns='window').round(2).to_string())
+    print(df.groupby(['downtime_min', 'policy'], sort=False).mean(numeric_only=True)
+          .drop(columns='window').round(2).to_string())
     for down in DOWNTIME_MIN:
-        g = m.loc[down]
-        table = pd.DataFrame({label: g['energy_per_job'] + cm * g['migrations_per_job']
-                              + cs * g['node_starts_per_job'] + w * g['empty_node_h_per_job']
-                              for label, (cm, cs, w) in COSTS.items()})
-        save = 100 * (1 - table / table.loc['spread'])
-        d = g.loc['spread'] - g
-        save['break-even Wh/migration'] = d['energy_per_job'] / -d['migrations_per_job']
-        print(f"\nEnergy saving vs. spread (%), downtime {down:g} min per migration")
-        print(save.drop('spread').round(1).T.to_string())
+        d = df[df.downtime_min == down].set_index(['policy', 'window'])
+        print(f"\nEnergy saving vs. spread (%), {down:g} min downtime per migration"
+              "\n(in brackets: windows of 10 with a saving)")
+        for label, cost in COSTS.items():
+            e = (d['energy_per_job'] + (d[COUNTS] * list(cost)).sum(axis=1)).unstack('window')
+            save = 100 * (1 - e.mean(axis=1) / e.loc['spread'].mean())
+            wins = (e < e.loc['spread']).sum(axis=1)
+            print(f"{label:20s}", *(f"{p} {save[p]:.1f} ({wins[p]})"
+                                    for p in POLICIES if p != 'spread'), sep='  ')
+    print("\nBreak-even vs. spread, no downtime: Wh [95% interval over trace days]")
+    d = df[df.downtime_min == 0].assign(day=lambda x: x.window // 2)
+    day = d.groupby(['policy', 'day'])[['energy_per_job'] + COUNTS].mean()
+    draws = np.random.default_rng(0).integers(0, 5, (5000, 5))
+    for unit in COUNTS[:2]:
+        for p in list(POLICIES)[1:]:
+            saved = (day.loc['spread'] - day.loc[p])['energy_per_job'].to_numpy()
+            extra = (day.loc[p] - day.loc['spread'])[unit].to_numpy()
+            b_saved, b_extra = saved[draws].mean(axis=1), extra[draws].mean(axis=1)
+            b = np.where(b_extra > 0, b_saved / np.where(b_extra > 0, b_extra, 1), np.inf)
+            lo, hi = np.percentile(b, [2.5, 97.5], method='nearest')
+            print(f"{unit:22s} {p:16s} {saved.mean() / extra.mean():6.0f} [{lo:.0f}, {hi:.0f}]")
 
 
 if __name__ == '__main__':

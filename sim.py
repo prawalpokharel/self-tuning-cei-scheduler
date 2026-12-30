@@ -261,7 +261,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     energy_wh = 0.0; carbon_g = 0.0; migrations = 0
     viol_epochs = 0; thermal_var = []; epochs_run = 0
     cool_excess = 0.0
-    node_starts = 0; empty_node_epochs = 0; was_on = np.zeros(cl.n_nodes, dtype=bool)
+    gpus_migrated = 0.0; node_starts = 0; empty_node_epochs = 0; was_on = np.zeros(cl.n_nodes, dtype=bool)
     for t in range(horizon * 2):                     # allow drain
         epochs_run += 1
         m0 = migrations
@@ -295,7 +295,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         for (j, dst) in sched.rebalance(running, used, T, t, carbon_fn):
             used[j.node] -= j.demand; used[dst] += j.demand
             j.node = dst; j.migrations += 1; migrations += 1
-            j.remaining += cl.migration_downtime_min / EPOCH_MIN
+            j.remaining += cl.migration_downtime_min / EPOCH_MIN; gpus_migrated += j.demand
         # hard threshold: forced shed
         for i in np.where(T > cl.hard_T)[0]:
             vict = [j for j in running if j.node == i]
@@ -305,7 +305,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                     dst = min(tg, key=lambda x: T[x])
                     used[i] -= j.demand; used[dst] += j.demand
                     j.node = dst; j.migrations += 1; migrations += 1
-                    j.remaining += cl.migration_downtime_min / EPOCH_MIN
+                    j.remaining += cl.migration_downtime_min / EPOCH_MIN; gpus_migrated += j.demand
         # thermal update
         u = used / cl.cap
         T = cl.alpha_T * T + (1 - cl.alpha_T) * (u * 1.08)
@@ -350,7 +350,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 energy_per_job=energy_wh / n_done,
                 pue=pue, sla_viol=viol_rate,
                 oscillation=migrations / epochs_run,
-                migrations=migrations, node_starts=node_starts,
+                migrations=migrations, gpus_migrated=gpus_migrated, node_starts=node_starts,
                 empty_node_epochs=empty_node_epochs,
                 thermal_var=float(np.mean(thermal_var)),
                 carbon_per_job=carbon_g / n_done,

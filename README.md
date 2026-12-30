@@ -27,6 +27,13 @@ Iverson Cloud).
     - `sensitivity` &rarr; Table III (clip-floor / dead-band sweep) &rarr; `results/e6_sensitivity.csv`
 - `experiments/make_figures.py` — regenerates the four figures from the result
   CSVs: `python experiments/make_figures.py`
+- `experiments/migration_costs.py` — not in the paper. Adds energy for migrations,
+  node starts and empty nodes, and downtime for migrations
+  (`results/e9_migration_costs.csv`). At 100 Wh per migration, energy-only's saving
+  over spread falls from 34.9% to 0.6%, and CEI-static (&lambda;=0.65) saves the
+  most (17.8%). CEI-adaptive moves larger jobs, so its result depends on the unit:
+  its 5.2% saving falls to 3.9% at 100 Wh per migration and to 0.4% at 50 Wh per
+  GPU migrated. The cost levels are assumptions.
 - `results/` — CSV output of every experiment (10 paired replications; the means
   and dispersions in the paper derive from these files).
 - `figures/` — the four figures as they appear in the paper (regenerable via
@@ -53,9 +60,3 @@ Every reported number regenerates from the fixed seeds in the scripts.
   violation figures regenerate within ~1–3 points of the reported table and
   preserve every qualitative conclusion (the delivered operating point is
   insensitive to the clip floor and dead band).
-- The paper's model charges nothing for migrations, node restarts or the standby
-  draw of empty nodes. `experiments/migration_costs.py` adds these costs
-  (`results/e9_migration_costs.csv`). Energy-only's 34.9% saving over spread
-  falls to 0.6% at 100 Wh per migration and is gone at about 102 Wh. The
-  break-even is about 301 Wh for bin-packing and 426 Wh for CEI-adaptive, whose
-  5.2% saving falls to 3.9% at 100 Wh. The cost levels are assumptions.
