@@ -36,6 +36,14 @@ Iverson Cloud).
   CSVs: `python experiments/make_figures.py`
 - `results/` — CSV output of every experiment (10 paired replications; the means
   and dispersions in the paper derive from these files).
+- `experiments/service_metrics.py` — not in the paper. Reports queue delay and
+  slowdown next to the SLA-violation rate (`results/e8_service_metrics.csv`). In
+  the paper's model the packing policies' high violation rates do not show up as
+  delay: mean slowdown is 1.00 for bin-packing and energy-only and 1.01 for spread
+  and CEI-adaptive. An optional setting makes hot nodes run slower. At half speed
+  at the hard threshold, mean slowdown is 1.28 for energy-only, 1.16 for
+  bin-packing and 1.02 for spread and CEI-adaptive. That setting is an assumption
+  and uses the same soft threshold as the SLA metric.
 - `figures/` — the four figures as they appear in the paper (regenerable via
   `make_figures.py`).
 
