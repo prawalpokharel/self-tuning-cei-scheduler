@@ -39,8 +39,6 @@ def fig_governance_map():
     e3 = pd.read_csv(f"{R}/e3_frontier_10rep.csv").groupby("lam").agg(
         E=("energy_per_job", "mean"), V=("sla_viol", "mean"))
     fig, ax = plt.subplots(figsize=(5.0, 3.8))
-    ax.axhspan(88, 101, color="green", alpha=0.08)
-    ax.text(2, 96, "safe operating region", color="green", fontsize=7)
     ax.plot(100 * (spread_e - e3["E"]) / spread_e, 100 - e3["V"], "-o",
             color="steelblue", ms=4, lw=1.2, label="CEI governed sweep", zorder=2)
     style = {"spread": ("^", "green"), "default-k8s": ("s", "purple"),
@@ -51,6 +49,11 @@ def fig_governance_map():
             ax.scatter(g.loc[name, "save"], g.loc[name, "resil"], marker=m,
                        s=260 if name == "CEI-adaptive" else 70, color=c,
                        edgecolor="k", linewidth=0.4, zorder=3, label=name)
+    e10 = pd.read_csv(f"{R}/e10_capped_packing.csv")
+    c = e10[e10.part == "paper"].groupby("policy")[["energy_per_job", "sla_viol"]].mean()
+    ax.scatter(100 * (1 - c.energy_per_job["capped-5"] / spread_e),
+               100 - c.sla_viol["capped-5"], marker="P", s=70, color="teal",
+               edgecolor="k", linewidth=0.4, zorder=3, label="capped packing (5 GPUs)")
     ax.set_xlabel("Energy savings vs. spread (%)")
     ax.set_ylabel("Resilience (100 - SLA violations %)")
     ax.set_title("The Governance Map: Microsoft Philly Production Trace",

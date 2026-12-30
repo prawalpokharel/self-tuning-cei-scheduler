@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ".")
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS  # noqa: E402
+from capped_packing import CappedPacking  # noqa: E402
 from philly_adapter import load_philly, window_workload  # noqa: E402
 from sim import CEI, BinPacking, Cluster, EnergyOnly, Spread, run  # noqa: E402
 
@@ -31,8 +32,9 @@ BASE_GPU_MIN = 0.35 * 320 * 24 * 60      # window_workload's default target
 SETTINGS = [(1.0, 0.0), (2.0, 0.0), (1.0, 0.25), (1.0, 0.5)]    # (load, throttle)
 POLICIES = {'bin-packing': (BinPacking, {}), 'spread': (Spread, {}),
             'energy-only': (EnergyOnly, {}),
+            'capped-5': (CappedPacking, dict(cap=5)),
             'CEI-adaptive': (CEI, dict(lam=0.35, adaptive=True))}
-METRICS = ['energy_per_job', 'sla_viol', 'wait_mean_min', 'wait_p95_min',
+METRICS = ['energy_per_job', 'sla_viol', 'sla_viol_gpu_h', 'wait_mean_min', 'wait_p95_min',
            'slowdown_mean', 'slowdown_p95', 'jobs_done', 'jobs_unfinished']
 
 

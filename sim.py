@@ -44,7 +44,7 @@ class Cluster:
     fail_nodes: tuple = None    # nodes lost at fail_epoch (None: the central tier)
     def __post_init__(self):
         self.centrality = np.full(self.n_nodes, self.c_low)
-        self.tier = (np.arange(self.n_central) if self.central_nodes is None
+        self.tier = (np.arange(min(self.n_central, self.n_nodes)) if self.central_nodes is None
                      else np.asarray(self.central_nodes, dtype=int))
         self.centrality[self.tier] = self.c_high
         if not 0.0 <= self.throttle < 1.0:
@@ -303,10 +303,10 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             if (was_deferred and t - j.arrival < j.defer_limit
                     and isinstance(sched, CEI) and released >= getattr(sched,'release_cap',4)):
                 nq.append(j); continue          # resilience-capped release
-            if was_deferred: released += 1
             node = (sched.place(j, used, T, carbon_fn(t)) if isinstance(sched, CEI)
                     else sched.place(j, used, T))
             if node < 0: nq.append(j); continue
+            if was_deferred: released += 1
             j.node, j.start, j.remaining = node, t, j.duration
             used[node] += j.demand; running.append(j)
         queue = nq
@@ -365,6 +365,8 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         if t >= horizon and not running and not queue: break
     n_done = len(done) or np.nan         # per-job metrics are undefined with no completed job
     viol_rate = 100.0 * sum(j.violated for j in done) / n_done
+    size = np.array([j.demand * j.duration for j in done] or [np.nan])
+    viol_gpu_h = 100.0 * float(size @ np.array([j.violated for j in done] or [0])) / size.sum()
     # service metrics over completed jobs; slowdown = turnaround / ideal runtime
     wait = np.array([j.start - j.arrival for j in done] or [np.nan]) * EPOCH_MIN
     slow = np.array([(j.finish - j.arrival) / j.duration for j in done] or [np.nan])
@@ -375,7 +377,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                                         for x in lam_traj])) if lam_traj else None)
     return dict(scheduler=sched.name, seed=seed,
                 energy_per_job=energy_wh / n_done,
-                pue=pue, sla_viol=viol_rate,
+                pue=pue, sla_viol=viol_rate, sla_viol_gpu_h=viol_gpu_h,
                 oscillation=migrations / epochs_run,
                 migrations=migrations, gpus_migrated=gpus_migrated, node_starts=node_starts,
                 empty_node_epochs=empty_node_epochs,

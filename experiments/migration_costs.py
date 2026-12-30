@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ".")
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS, workloads  # noqa: E402
+from capped_packing import CappedPacking  # noqa: E402
 from philly_adapter import load_philly  # noqa: E402
 from sim import CEI, EPOCH_H, BinPacking, Cluster, EnergyOnly, Spread, run  # noqa: E402
 
@@ -30,11 +31,13 @@ DOWNTIME_MIN = [0.0, 5.0]       # whole epochs, so no rounding
 COSTS = {'free (paper)': (0, 0, 0, 0), '25 Wh/migration': (25, 0, 0, 0),
          '100 Wh/migration': (100, 0, 0, 0), '25 Wh/GPU migrated': (0, 25, 0, 0),
          '50 Wh/GPU migrated': (0, 50, 0, 0), '100 Wh/node start': (0, 0, 100, 0),
-         '100 W standby': (0, 0, 0, 100)}
+         '100 W standby': (0, 0, 0, 100),
+         '300 W standby': (0, 0, 0, 300), '550 W (left on)': (0, 0, 0, 550)}
 COUNTS = ['migrations_per_job', 'gpus_migrated_per_job', 'node_starts_per_job',
           'empty_node_h_per_job']
 POLICIES = {'spread': (Spread, {}), 'bin-packing': (BinPacking, {}),
             'energy-only': (EnergyOnly, {}),
+            'capped-5': (CappedPacking, dict(cap=5)),
             'CEI-static-0.65': (CEI, dict(lam=0.65)),
             'CEI-adaptive': (CEI, dict(lam=0.35, adaptive=True))}
 

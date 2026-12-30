@@ -4,11 +4,13 @@ CappedPacking places a job on the fullest node that ends at or below CAP GPUs, e
 on the emptiest node. It never migrates by itself. Steady-state temperature in
 sim.py is 1.08 x utilization, so the soft threshold (0.78) is reached at 5.78 GPUs;
 CAP = 5 follows from that and is not tuned. Caps 4 and 6 are shown for sensitivity.
+CappedCEI gives CEI the same cap as a placement filter, to separate the effect of the
+cap from the effect of the CEI score.
 
     python experiments/capped_packing.py        # run from the repo root
 
 Writes results/e10_capped_packing.csv: the paper's 10 windows and every trace day
-with at least 200 sampled jobs and enough work for the 0.35 load target.
+with enough work for the 0.35 load target and at least 200 sampled jobs (49 of 60).
 """
 import datetime as dt
 import os
@@ -29,18 +31,33 @@ class CappedPacking(Scheduler):
 
     def place(self, job, used, T):
         f = fit_nodes(job.demand, used, self.cl)
-        if self.kw.get('avoid_central') and (f >= self.cl.n_central).any():
-            f = f[f >= self.cl.n_central]
+        outside = f[~np.isin(f, self.cl.tier)]
+        if self.kw.get('avoid_central') and len(outside):
+            f = outside
         if len(f) == 0:
             return -1
         ok = f[used[f] + job.demand <= self.kw['cap'] + 1e-9]
         return ok[np.argmax(used[ok])] if len(ok) else f[np.argmin(used[f])]
 
 
+class CappedCEI(CEI):
+    def place(self, job, used, T, g_epoch=None):
+        ok = self.cl.avail & (used + job.demand <= 5 + 1e-9)
+        if not ok.any():
+            return super().place(job, used, T, g_epoch)
+        avail, self.cl.avail = self.cl.avail, ok
+        try:
+            return super().place(job, used, T, g_epoch)
+        finally:
+            self.cl.avail = avail
+
+
 POLICIES = {'spread': (Spread, {}), 'CEI-adaptive': (CEI, dict(lam=0.35, adaptive=True)),
             'capped-4': (CappedPacking, dict(cap=4)), 'capped-5': (CappedPacking, dict(cap=5)),
             'capped-6': (CappedPacking, dict(cap=6)),
-            'capped-5 avoiding central': (CappedPacking, dict(cap=5, avoid_central=True))}
+            'capped-5 avoiding central': (CappedPacking, dict(cap=5, avoid_central=True)),
+            'CEI-static-0.65 + cap 5': (CappedCEI, dict(lam=0.65)),
+            'CEI-adaptive + cap 5': (CappedCEI, dict(lam=0.35, adaptive=True))}
 
 
 def one(task):
@@ -52,6 +69,8 @@ def one(task):
         fail_nodes=tuple(range(8 * k, 8 * k + 8))), **kw) for k in range(1, 5)] if part == 'paper' else []
     return dict(part=part, day=day, subsample=sub, policy=policy, n_jobs=len(jobs),
                 energy_per_job=r['energy_per_job'], sla_viol=r['sla_viol'],
+                sla_viol_gpu_h=r['sla_viol_gpu_h'],
+                empty_node_h_per_job=r['empty_node_epochs'] / 12 / r['jobs_done'],
                 migrations_per_job=r['migrations'] / r['jobs_done'], wait_mean_min=r['wait_mean_min'],
                 jobs_unfinished=r['jobs_unfinished'],
                 central_jobs_lost=f['jobs_lost'], central_gpu_h_lost=f['gpu_h_lost'],
@@ -74,7 +93,7 @@ def main():
     jobs = [(p, d, s, window_workload(raw, d, seed=s)) for p, d, s in sets]
     tasks = [(p, d.date().isoformat(), s, w, pol) for p, d, s, w in jobs
              if p == 'paper' or len(w) >= 200 for pol in POLICIES]
-    tasks.sort(key=lambda t: t[4] != 'CEI-adaptive')
+    tasks.sort(key=lambda t: 'CEI' not in t[4])
     with Pool() as pool:
         df = pd.DataFrame(pool.map(one, tasks, chunksize=1))
     df = df.sort_values(['part', 'day', 'subsample', 'policy']).reset_index(drop=True)

@@ -165,3 +165,124 @@ def test_moving_the_central_tier():
     c = Cluster(central_nodes=(5, 30))
     assert list(np.flatnonzero(c.centrality == c.c_high)) == [5, 30]
     assert list(Cluster().tier) == list(range(8))
+
+
+# ---------------- policies, thermal metrics and controller, checked by hand
+
+def scheduler(name, **kw):
+    cls, k = POLICIES[name]
+    return cls(Cluster(), 0, **{**k, **kw})
+
+
+@pytest.mark.parametrize('name,nodes', [
+    ('bin-packing', {10}), ('energy-only', {10}), ('carbon-only', {10}), ('spread', {0}),
+    ('default-k8s', set(range(40)) - {10, 20})])
+def test_placement_choice(name, nodes):
+    used = np.zeros(40)
+    used[10], used[20] = 6, 2
+    s = scheduler(name)
+    assert {int(s.place(job(0, demand=2.0), used, np.zeros(40))) for _ in range(400)} == nodes
+
+
+@pytest.mark.parametrize('lam', [0.05, 0.35, 0.65, 0.9])
+def test_cei_maximises_its_stated_objective(lam):
+    rng = np.random.default_rng(1)
+    for _ in range(10):
+        used = rng.integers(0, 7, 40) * (rng.random(40) < 0.6) * 1.0
+        value = []
+        for n in range(40):
+            load = used.copy()
+            load[n] += 2
+            share = [x / load.sum() for x in load if x > 0]
+            spread = -sum(p * np.log(p) for p in share) / np.log(40)
+            central = (load[:8].sum() + 0.2 * load[8:].sum()) / load.sum()
+            power = sum(550 + 950 * (x / 8) ** 1.2 for x in load if x > 0) / 40 / 1500
+            value.append((1 - lam) * (spread - 0.5 * central) - lam * power if load[n] <= 8 else -9)
+        got = scheduler('CEI-static', lam=lam).place(job(0, demand=2.0), used, np.zeros(40))
+        assert value[got] == pytest.approx(max(value), abs=1e-12)
+
+
+def test_controller_steps():
+    s, T = scheduler('CEI-adaptive', lam=0.35), np.zeros(40)
+    s.recalibrate(T)
+    assert s.lam == pytest.approx(0.37)
+    T[3] = 0.75                 # between 0.92 x 0.78 and 0.78: hold
+    s.recalibrate(T)
+    assert s.lam == pytest.approx(0.37)
+    T[3] = 0.79                 # above 0.78: back off
+    s.recalibrate(T)
+    assert s.lam == pytest.approx(0.25)
+
+
+def test_violation_rates_carbon_and_pue_by_hand():
+    """T(t) = 0.81 (1 - 0.7^t) for the 6-GPU job, so only that job exceeds 0.78."""
+    r = go('spread', [job(0, demand=6.0, duration=40), job(1, demand=1.0, duration=40)],
+           carbon_fn=lambda t: 500.0)
+    assert r['sla_viol'] == 50 and r['sla_viol_gpu_h'] == pytest.approx(100 * 6 / 7)
+    assert r['carbon_per_job'] == pytest.approx(r['energy_per_job'] / 1000 * 500)
+    T, excess = 0.0, 0.0
+    for t in range(289):
+        T = 0.7 * T + 0.3 * (0.81 if t < 40 else 0)
+        excess += max(0, T - 0.6)
+    assert r['pue'] == pytest.approx(1.05 + 0.9 * excess / (289 * 40))
+    assert go('spread', [job(0, demand=5.0, duration=40)])['sla_viol'] == 0
+
+
+def test_forced_shed_by_hand():
+    """A full node passes 0.92 after 6 epochs (1.08 (1 - 0.7^6) = 0.953), so a lone
+    8-GPU job moves to a cold node every 6 epochs: 16 times in 100."""
+    r = go('spread', [job(0, demand=8.0, duration=100)])
+    assert (r['migrations'], r['gpus_migrated'], r['node_starts']) == (16, 128, 17)
+
+
+def test_release_cap():
+    jobs = [job(i, duration=6, defer=True) for i in range(20)]
+    r = run(CEI, 0, jobs=jobs, carbon=True, carbon_fn=lambda t: 1e9 if t < 10 else 0.0)
+    assert r['wait_mean_min'] == pytest.approx(5 * np.mean([10, 11, 12, 13, 14]))
+
+
+def test_long_job_runs_to_the_end():
+    r = go('spread', [job(0, duration=700)])
+    assert (r['jobs_done'], r['jobs_unfinished'], r['slowdown_mean']) == (1, 0, 1)
+
+
+def test_load_on_failed_nodes():
+    r = go('spread', [job(i, duration=50) for i in range(40)], fail_epoch=20,
+           cluster=Cluster(fail_nodes=(1, 2)))
+    assert r['load_failed_pre'] == pytest.approx(5) and r['load_central_pre'] == pytest.approx(20)
+
+
+def test_small_cluster():
+    assert run(sim.Spread, 0, jobs=[job(0)], cluster=Cluster(n_nodes=4))['jobs_done'] == 1
+
+
+def test_capped_packing_placement():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'experiments'))
+    from capped_packing import CappedPacking
+    s, used = CappedPacking(Cluster(), 0, cap=5), np.zeros(40)
+    used[10], used[20] = 4, 3
+    assert s.place(job(0, demand=2.0), used, None) == 20
+    used[:] = 4
+    used[30] = 3.5
+    assert s.place(job(0, demand=2.0), used, None) == 30
+
+
+def test_shed_goes_to_the_coolest_node():
+    r = go('spread', [job(0, demand=7.0, duration=20), job(1, demand=1.0, duration=20)])
+    assert (r['migrations'], r['node_starts']) == (1, 3)       # an empty node, not the warm one
+
+
+def test_shed_pays_downtime():
+    r = go('spread', [job(0, demand=8.0, duration=100)], cluster=Cluster(migration_downtime_min=5.0))
+    assert r['migrations'] == 19 and r['slowdown_mean'] == pytest.approx(1.19)
+
+
+def test_wait_counts_from_arrival():
+    r = go('spread', [job(i, arrival=30, demand=8.0, duration=6) for i in range(41)])
+    assert r['wait_mean_min'] == pytest.approx(6 * 5 / 41)
+
+
+def test_failed_nodes_go_cold():
+    r = go('spread', [job(0, demand=6.0, duration=40)], fail_epoch=20)
+    T = np.array([0.81 * (1 - 0.7 ** (t + 1)) for t in range(20)])     # one warm node of 40
+    assert r['thermal_var'] == pytest.approx((T ** 2).sum() * (1 / 40 - 1 / 1600) / 289)
