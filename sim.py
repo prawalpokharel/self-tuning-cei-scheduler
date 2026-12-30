@@ -4,7 +4,7 @@ P_idle=550W, P_peak=1500W, k=1.2, first-order thermal inertia, soft/hard
 thermal thresholds, high-centrality node tier.
 """
 import numpy as np
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 EPOCH_MIN = 5.0
 EPOCH_H = EPOCH_MIN / 60.0
@@ -37,6 +37,7 @@ class Cluster:
     n_central: int = 8          # high-centrality tier
     c_low: float = 0.2
     c_high: float = 1.0
+    fail_nodes: tuple = None    # nodes lost at fail_epoch (None: the central tier)
     def __post_init__(self):
         self.centrality = np.full(self.n_nodes, self.c_low)
         self.centrality[: self.n_central] = self.c_high
@@ -246,8 +247,8 @@ class CEI(Scheduler):
 
 # ---------------- engine ----------------
 def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
-        record_ts=False, record_lam=False, fail_epoch=None, **kw):
-    cl = Cluster()
+        record_ts=False, record_lam=False, fail_epoch=None, cluster=None, **kw):
+    cl = replace(cluster) if cluster is not None else Cluster()   # fresh state per run
     sched = scheduler_cls(cl, seed=seed, **kw)
     if jobs is None:
         jobs = synthetic_workload(seed, horizon)
@@ -257,6 +258,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     used = np.zeros(cl.n_nodes); T = np.zeros(cl.n_nodes)
     running, queue, done = [], [], []
     ts_migr = []; lam_traj = []; load_central_pre = None; jobs_lost = 0
+    load_failed_pre = None; gpu_h_lost = gpu_h_unfinished = 0.0
     energy_wh = 0.0; carbon_g = 0.0; migrations = 0
     viol_epochs = 0; thermal_var = []; epochs_run = 0
     cool_excess = 0.0
@@ -267,12 +269,17 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             tier = np.arange(cl.n_central)
             tot = used.sum()
             load_central_pre = 100.0 * used[tier].sum() / tot if tot > 0 else 0.0
-            dead = [j for j in running if j.node in tier]
+            failed = tier if cl.fail_nodes is None else np.asarray(cl.fail_nodes)
+            load_failed_pre = 100.0 * used[failed].sum() / tot if tot > 0 else 0.0
+            dead = [j for j in running if j.node in failed]
             jobs_lost = len(dead)
+            # GPU-hours already spent on the lost jobs, and what they still had to run
+            gpu_h_lost = sum(j.demand * (t - j.start) for j in dead) * EPOCH_H
+            gpu_h_unfinished = sum(j.demand * j.remaining for j in dead) * EPOCH_H
             for j in dead:
                 running.remove(j)
-            used[tier] = 0.0; T[tier] = 0.0
-            cl.avail[tier] = False
+            used[failed] = 0.0; T[failed] = 0.0
+            cl.avail[failed] = False
         arrivals = by_arrival.get(t, [])
         queue.extend(arrivals)
         nq = []; released = 0
@@ -348,7 +355,9 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 jobs_done=len(done), lam_final=getattr(sched, 'lam', None),
                 lam_bar=lam_bar, floor_pct=floor_pct,
                 ts_migr=ts_migr if record_ts else None,
-                load_central_pre=load_central_pre, jobs_lost=jobs_lost)
+                load_central_pre=load_central_pre, jobs_lost=jobs_lost,
+                load_failed_pre=load_failed_pre,
+                gpu_h_lost=gpu_h_lost, gpu_h_unfinished=gpu_h_unfinished)
 
 SCHEDULERS = {
     'bin-packing': (BinPacking, {}),
