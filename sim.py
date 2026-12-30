@@ -22,7 +22,7 @@ class Job:
     node: int = -1
     remaining: int = 0
     violated: bool = False
-    finish: int = -1      # epoch index at which the job has completed
+    finish: float = -1.0  # completion time in epochs (fractional if throttled)
     migrations: int = 0
 
 @dataclass
@@ -35,7 +35,7 @@ class Cluster:
     alpha_T: float = 0.7        # thermal inertia
     soft_T: float = 0.78        # service-degrading threshold
     hard_T: float = 0.92        # forced shed threshold
-    throttle: float = 0.0       # fraction of speed lost at hard_T (linear from soft_T)
+    throttle: float = 0.0       # fraction of speed lost at hard_T, < 1 (linear from soft_T)
     n_central: int = 8          # high-centrality tier
     c_low: float = 0.2
     c_high: float = 1.0
@@ -319,7 +319,8 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         # progress a throttled node fails to make this epoch (0 when throttle is 0)
         lost = cl.throttle * np.clip((T - cl.soft_T) / (cl.hard_T - cl.soft_T), 0.0, 1.0)
         for j in running:
-            j.finish = t + 1; j.remaining += lost[j.node]
+            j.finish = t + min(1.0, j.remaining / (1.0 - lost[j.node]))   # final if it ends here
+            j.remaining += lost[j.node]
         cool_excess += np.clip(T - 0.6, 0, None).sum()
         thermal_var.append(T.var())
         # progress jobs

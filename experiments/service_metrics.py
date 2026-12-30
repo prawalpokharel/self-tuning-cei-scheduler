@@ -4,10 +4,12 @@ The SLA metric marks every job on a node above the soft thermal threshold, so
 policies that pack nodes score badly by construction. This script measures what
 jobs experience: time waiting to start, and slowdown (turnaround / ideal
 runtime). It sweeps
-  - load:     target trace load as a multiple of the paper's (0.35 utilization)
+  - load:     target trace load as a multiple of the paper's (0.35 utilization).
+              Oct 10 and 18 have too few jobs for 2x, so they use every job.
   - throttle: speed a node loses at the hard threshold, linear from the soft
               one. 0 is the paper's model, where heat costs jobs no time. The
-              non-zero values are assumptions, not measurements.
+              non-zero values are assumptions, and they penalize packing for
+              the same reason the SLA metric does.
 
     python experiments/service_metrics.py       # run from the repo root
 
@@ -26,7 +28,7 @@ from philly_adapter import load_philly, window_workload  # noqa: E402
 from sim import CEI, BinPacking, Cluster, EnergyOnly, Spread, run  # noqa: E402
 
 BASE_GPU_MIN = 0.35 * 320 * 24 * 60      # window_workload's default target
-SETTINGS = [(1.0, 0.0), (1.0, 0.25), (1.0, 0.5), (1.5, 0.0), (2.0, 0.0), (2.0, 0.5)]
+SETTINGS = [(1.0, 0.0), (2.0, 0.0), (1.0, 0.25), (1.0, 0.5)]    # (load, throttle)
 POLICIES = {'bin-packing': (BinPacking, {}), 'spread': (Spread, {}),
             'energy-only': (EnergyOnly, {}),
             'CEI-adaptive': (CEI, dict(lam=0.35, adaptive=True))}
