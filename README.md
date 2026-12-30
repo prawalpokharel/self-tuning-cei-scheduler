@@ -4,6 +4,26 @@ Reproducibility artifact for the IEMCON 2026 paper "Self-Tuning Governance of
 the Energy-Resilience Tradeoff in GPU Cluster Scheduling" (Prawal Pokharel,
 Iverson Cloud).
 
+## Main trade-off
+On the Philly trace, CEI-adaptive uses about 5% less energy per job than spread,
+and its SLA-violation rate is 8.0% against 1.2% for spread. The policies that
+save more energy violate far more often:
+
+| Policy | Energy per job vs. spread | SLA violations |
+|---|---|---|
+| spread | baseline | 1.2% |
+| default-k8s | -0.3% | 1.6% |
+| CEI-static (&lambda;=0.15) | -1.8% | 5.5% |
+| CEI-adaptive | -5.2% | 8.0% |
+| bin-packing | -19.1% | 83.2% |
+| CEI-static (&lambda;=0.65) | -19.9% | 51.7% |
+| energy-only | -34.9% | 84.8% |
+| carbon-only | -34.9% | 84.2% |
+
+Means over the 10 replications in `results/e1_philly_final.csv`. The CEI-adaptive
+saving ranges from 0.5% to 13.1% across them. See Notes for how a violation is
+counted.
+
 ## Contents
 - `sim.py` — discrete-event cluster simulator: 40 nodes x 8 GPUs, 5-min epochs,
   calibrated power/thermal model, all seven schedulers (bin-packing, spread,
