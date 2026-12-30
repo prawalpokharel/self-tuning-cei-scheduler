@@ -37,9 +37,11 @@ def e1(jobs):
 
 def e2(jobs):
     ci = ercot_ci(); g = lambda e: ci[min(int(e), 287)]
-    th50 = np.percentile(ci, 50); CarbonOnly.defer_thresh = np.percentile(ci, 40)
+    th50 = np.percentile(ci, 50)
+    class CarbonOnlyErcot(CarbonOnly):      # keeps the default threshold for tuned()
+        defer_thresh = np.percentile(ci, 40)
     ws = workloads(jobs)
-    sched = {'energy-only': (EnergyOnly, {}), 'carbon-only': (CarbonOnly, {}),
+    sched = {'energy-only': (EnergyOnly, {}), 'carbon-only': (CarbonOnlyErcot, {}),
              'spread': (Spread, {}),
              'CEI-adaptive (no deferral)': (CEI, dict(lam=0.35, adaptive=True, carbon=False)),
              'CEI-adaptive + deferral': (CEI, dict(lam=0.35, adaptive=True, carbon=True, defer_thresh=th50))}
