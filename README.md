@@ -48,6 +48,13 @@ violations on the 10 windows, still behind capped packing alone. At twice the lo
 CEI-adaptive saves 1.3% with 58.1% violations and capped packing 8.8% with 52.4%,
 against 49.8% violations for spread. See Notes for how a violation is counted.
 
+**CEI-adaptive does not clearly reduce failure losses.** When the 8 central
+nodes fail, it loses fewer jobs than spread (3.9 vs 18.7), because the few jobs it
+leaves there are large. Whether it loses fewer GPU-hours is unclear (116 vs 88, with
+an interval that includes zero). When a different rack fails, it loses more jobs than
+spread (18.4 vs 14.7). Averaged over all five racks, every policy loses the same
+number of jobs (15.5).
+
 ## Changes since the paper
 The published numbers came from a version of `sim.py` with four defects, now fixed.
 Results in this repository therefore differ slightly from the paper's tables.
@@ -82,16 +89,14 @@ Results in this repository therefore differ slightly from the paper's tables.
 - `experiments/failure_scenarios.py` — not in the paper. Repeats the `e4` failure
   test on the four other 8-node racks, on random sets of 8 nodes, and with the
   central tier placed on random nodes, and reports GPU-hours lost next to jobs lost
-  (`results/e7_failure_scenarios.csv`). When the central tier fails, CEI-adaptive
-  loses fewer jobs than spread (3.9 vs 18.7), but they are larger. Whether it loses
-  fewer GPU-hours is unclear: 116 vs 88 when the failure comes at 12 h, 32 vs 29 at
+  (`results/e7_failure_scenarios.csv`). When the central tier fails, the GPU-hours
+  lost by CEI-adaptive and spread are 116 vs 88 when the failure comes at 12 h, 32 vs 29 at
   6 h and 72 vs 128 at 18 h, and 79 vs 96 over the 49 trace days, all with intervals
   that include zero. The published setup favours CEI, because the
   other policies break ties towards low node numbers and the central tier is nodes
   0-7. With the tier on random nodes the figures are 4.0 vs 15.1 jobs and 115 vs
-  73 GPU-hours. When another rack fails, CEI-adaptive loses more jobs than spread
-  (18.4 vs 14.7). The five racks make up the whole cluster, so the average over
-  them is a fifth of the running jobs (15.5) for every policy. CEI therefore helps
+  73 GPU-hours. The five racks make up the whole cluster, so the average over
+  them is a fifth of the running jobs for every policy. CEI therefore helps
   only if the tier it avoids is more likely to fail than the others.
 - `experiments/capped_packing.py` — not in the paper. The capped-packing baseline on
   the paper's windows and on 49 trace days, with and without a failure
@@ -108,7 +113,13 @@ Results in this repository therefore differ slightly from the paper's tables.
   the most of the paper's policies (18.3%). Capped packing saves 23.1%. CEI-adaptive moves larger jobs, so its
   result depends on the unit: its 5.3% saving falls to 4.7% at 100 Wh per migration
   and to 3.1% at 50 Wh per GPU migrated. Its intervals over the 5
-  trace days include zero at every migration cost tested. The cost levels are assumptions.
+  trace days include zero at every migration cost tested. At 2, 5 and 10 Wh per GPU
+  migrated it saves 5.2%, 5.1% and 4.8%, and energy-only still saves the most (30.5% at
+  10 Wh). With 5 minutes of downtime per move as well, those savings are 4.0%, 3.8%
+  and 3.5%, and at 10 Wh capped packing passes energy-only (22.0% vs 21.3%). These three levels are based on measured migration times of 28 to 141
+  seconds ([Singularity](https://arxiv.org/abs/2202.07848), Table 5), which come to 1.5
+  to 7.3 Wh per GPU at this model's peak node power. That is a rough guide, not a
+  measurement of migration energy. The other levels are assumptions.
 - `results/` — CSV output of every experiment. The Philly comparisons use the 10 paired
   windows described above; the other files have their own counts.
 - `experiments/service_metrics.py` — not in the paper. Reports queue delay and
@@ -117,7 +128,8 @@ Results in this repository therefore differ slightly from the paper's tables.
   delay: mean slowdown is 1.00 for bin-packing and energy-only and 1.01 for spread
   and CEI-adaptive. An optional setting makes hot nodes run slower. At half speed
   at the hard threshold, mean slowdown is 1.28 for energy-only, 1.16 for
-  bin-packing, 1.02 for spread and 1.01 for CEI-adaptive. That setting is an assumption
+  bin-packing, 1.02 for spread and 1.01 for CEI-adaptive. At a 15% loss of speed it is
+  1.06, 1.04, 1.01 and 1.01, in the same order. That setting is an assumption
   and uses the same soft threshold as the SLA metric.
 - `figures/` — `make_figures.py` output for the current results.
   `figures/paper/` holds the four figures as published. In the published governance

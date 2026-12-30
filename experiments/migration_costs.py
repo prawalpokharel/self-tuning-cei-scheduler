@@ -28,7 +28,12 @@ from sim import CEI, EPOCH_H, BinPacking, Cluster, EnergyOnly, Spread, run  # no
 
 DOWNTIME_MIN = [0.0, 5.0]       # whole epochs, so no rounding
 # label: (Wh per migration, Wh per GPU migrated, Wh per node start, W per empty node)
-COSTS = {'free (paper)': (0, 0, 0, 0), '25 Wh/migration': (25, 0, 0, 0),
+# 2, 5 and 10 Wh/GPU: a move of 28 to 141 s at peak node power (1500 W / 8 GPUs) is
+# 1.5 to 7.3 Wh/GPU. The times are for V100 jobs in Singularity (arXiv:2202.07848,
+# Table 5). The other levels are far above that range, as stress tests.
+COSTS = {'free (paper)': (0, 0, 0, 0), '2 Wh/GPU migrated': (0, 2, 0, 0),
+         '5 Wh/GPU migrated': (0, 5, 0, 0), '10 Wh/GPU migrated': (0, 10, 0, 0),
+         '25 Wh/migration': (25, 0, 0, 0),
          '100 Wh/migration': (100, 0, 0, 0), '25 Wh/GPU migrated': (0, 25, 0, 0),
          '50 Wh/GPU migrated': (0, 50, 0, 0), '100 Wh/node start': (0, 0, 100, 0),
          '100 W standby': (0, 0, 0, 100),

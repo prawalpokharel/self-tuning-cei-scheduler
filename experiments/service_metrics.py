@@ -29,7 +29,7 @@ from philly_adapter import load_philly, window_workload  # noqa: E402
 from sim import CEI, BinPacking, Cluster, EnergyOnly, Spread, run  # noqa: E402
 
 BASE_GPU_MIN = 0.35 * 320 * 24 * 60      # window_workload's default target
-SETTINGS = [(1.0, 0.0), (2.0, 0.0), (1.0, 0.25), (1.0, 0.5)]    # (load, throttle)
+SETTINGS = [(1.0, 0.0), (2.0, 0.0), (1.0, 0.15), (1.0, 0.25), (1.0, 0.5)]  # (load, throttle)
 POLICIES = {'bin-packing': (BinPacking, {}), 'spread': (Spread, {}),
             'energy-only': (EnergyOnly, {}),
             'capped-5': (CappedPacking, dict(cap=5)),
