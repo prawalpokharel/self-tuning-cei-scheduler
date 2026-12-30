@@ -32,6 +32,7 @@ class Cluster:
     p_idle: float = 550.0
     p_peak: float = 1500.0
     k: float = 1.2
+    migration_downtime_min: float = 0.0   # lost progress per migration (GPUs stay held)
     alpha_T: float = 0.7        # thermal inertia
     soft_T: float = 0.78        # service-degrading threshold
     hard_T: float = 0.92        # forced shed threshold
@@ -264,6 +265,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     energy_wh = 0.0; carbon_g = 0.0; migrations = 0
     viol_epochs = 0; thermal_var = []; epochs_run = 0
     cool_excess = 0.0
+    gpus_migrated = 0.0; node_starts = 0; empty_node_epochs = 0; was_on = np.zeros(cl.n_nodes, dtype=bool)
     for t in range(horizon * 2):                     # allow drain
         epochs_run += 1
         m0 = migrations
@@ -302,6 +304,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         for (j, dst) in sched.rebalance(running, used, T, t, carbon_fn):
             used[j.node] -= j.demand; used[dst] += j.demand
             j.node = dst; j.migrations += 1; migrations += 1
+            j.remaining += cl.migration_downtime_min / EPOCH_MIN; gpus_migrated += j.demand
         # hard threshold: forced shed
         for i in np.where(T > cl.hard_T)[0]:
             vict = [j for j in running if j.node == i]
@@ -311,11 +314,15 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                     dst = min(tg, key=lambda x: T[x])
                     used[i] -= j.demand; used[dst] += j.demand
                     j.node = dst; j.migrations += 1; migrations += 1
+                    j.remaining += cl.migration_downtime_min / EPOCH_MIN; gpus_migrated += j.demand
         # thermal update
         u = used / cl.cap
         T = cl.alpha_T * T + (1 - cl.alpha_T) * (u * 1.08)
         # metrics
         pw = node_power(u, cl).sum()
+        is_on = u > 1e-9
+        node_starts += int((is_on & ~was_on).sum()); empty_node_epochs += int((~is_on).sum())
+        was_on = is_on
         energy_wh += pw * EPOCH_H
         carbon_g += pw * EPOCH_H / 1000.0 * carbon_fn(t)
         hot = T > cl.soft_T
@@ -334,7 +341,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         still = []
         for j in running:
             j.remaining -= 1
-            if j.remaining <= 0:
+            if j.remaining <= 1e-9:
                 used[j.node] -= j.demand; done.append(j)
             else: still.append(j)
         running = still
@@ -360,6 +367,8 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 energy_per_job=energy_wh / n_done,
                 pue=pue, sla_viol=viol_rate,
                 oscillation=migrations / epochs_run,
+                migrations=migrations, gpus_migrated=gpus_migrated, node_starts=node_starts,
+                empty_node_epochs=empty_node_epochs,
                 thermal_var=float(np.mean(thermal_var)),
                 carbon_per_job=carbon_g / n_done,
                 jobs_done=len(done), lam_final=getattr(sched, 'lam', None),

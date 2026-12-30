@@ -34,6 +34,13 @@ Iverson Cloud).
   (18.5 vs 14.7).
 - `experiments/make_figures.py` — regenerates the four figures from the result
   CSVs: `python experiments/make_figures.py`
+- `experiments/migration_costs.py` — not in the paper. Adds energy for migrations,
+  node starts and empty nodes, and downtime for migrations
+  (`results/e9_migration_costs.csv`). At 100 Wh per migration, energy-only's saving
+  over spread falls from 34.9% to 0.6%, and CEI-static (&lambda;=0.65) saves the
+  most (17.8%). CEI-adaptive moves larger jobs, so its result depends on the unit:
+  its 5.2% saving falls to 3.9% at 100 Wh per migration and to 0.4% at 50 Wh per
+  GPU migrated. The cost levels are assumptions.
 - `results/` — CSV output of every experiment (10 paired replications; the means
   and dispersions in the paper derive from these files).
 - `experiments/service_metrics.py` — not in the paper. Reports queue delay and
