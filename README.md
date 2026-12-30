@@ -194,3 +194,8 @@ The CSVs, figures and printed intervals regenerate from the fixed seeds in the s
 - Reproduction fidelity: at commit 40577cc, before the fixes above, every result file
   regenerates to within 1e-9. Table III uses 3 windows without a spread baseline, so
   it does not show that the result is insensitive to the clip floor and dead band.
+
+## Acknowledgements
+Thanks to Adam Amzar Bin Mohamad Najmin, whose feedback led to the failure tests outside
+the central tier, the queue delay and slowdown results, the migration cost analysis and
+the clearer statement of the energy and SLA trade-off. Adam has not reviewed the results.
