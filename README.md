@@ -53,3 +53,9 @@ Every reported number regenerates from the fixed seeds in the scripts.
   violation figures regenerate within ~1–3 points of the reported table and
   preserve every qualitative conclusion (the delivered operating point is
   insensitive to the clip floor and dead band).
+- The paper's model charges nothing for migrations, node restarts or the standby
+  draw of empty nodes. `experiments/migration_costs.py` adds these costs
+  (`results/e9_migration_costs.csv`). Energy-only's 34.9% saving over spread
+  falls to 0.6% at 100 Wh per migration and is gone at about 102 Wh. The
+  break-even is about 301 Wh for bin-packing and 426 Wh for CEI-adaptive, whose
+  5.2% saving falls to 3.9% at 100 Wh. The cost levels are assumptions.
