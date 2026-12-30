@@ -20,7 +20,6 @@ from multiprocessing import Pool
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ".")
-import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS, workloads  # noqa: E402
 from philly_adapter import load_philly  # noqa: E402
@@ -47,6 +46,7 @@ def one(task):
             cluster=Cluster(migration_downtime_min=down), **kw)
     n = r['jobs_done']
     return dict(window=i, downtime_min=down, policy=policy, jobs_done=n,
+                jobs_unfinished=r['jobs_unfinished'],
                 energy_per_job=r['energy_per_job'], sla_viol=r['sla_viol'],
                 migrations_per_job=r['migrations'] / n,
                 gpus_migrated_per_job=r['gpus_migrated'] / n,
@@ -67,25 +67,22 @@ def main():
     for down in DOWNTIME_MIN:
         d = df[df.downtime_min == down].set_index(['policy', 'window'])
         print(f"\nEnergy saving vs. spread (%), {down:g} min downtime per migration"
-              "\n(in brackets: windows of 10 with a saving)")
+              "\nratio of means (windows of 10 with a saving) [95% t interval of day savings]")
         for label, cost in COSTS.items():
             e = (d['energy_per_job'] + (d[COUNTS] * list(cost)).sum(axis=1)).unstack('window')
             save = 100 * (1 - e.mean(axis=1) / e.loc['spread'].mean())
             wins = (e < e.loc['spread']).sum(axis=1)
-            print(f"{label:20s}", *(f"{p} {save[p]:.1f} ({wins[p]})"
+            day = (100 * (1 - e / e.loc['spread'])).T.groupby(lambda w: w // 2).mean()
+            half = 2.776 * day.std(ddof=1) / 5 ** 0.5     # 95% t interval, 5 trace days
+            print(f"{label:20s}", *(f"{p} {save[p]:.1f} ({wins[p]}) "
+                                    f"[{day[p].mean() - half[p]:.1f}, {day[p].mean() + half[p]:.1f}]"
                                     for p in POLICIES if p != 'spread'), sep='  ')
-    print("\nBreak-even vs. spread, no downtime: Wh [95% interval over trace days]")
-    d = df[df.downtime_min == 0].assign(day=lambda x: x.window // 2)
-    day = d.groupby(['policy', 'day'])[['energy_per_job'] + COUNTS].mean()
-    draws = np.random.default_rng(0).integers(0, 5, (5000, 5))
+    print("\nBreak-even vs. spread, no downtime (Wh, ratio of means; point estimates only)")
+    m = df[df.downtime_min == 0].groupby('policy')[['energy_per_job'] + COUNTS].mean()
+    d = m - m.loc['spread']
     for unit in COUNTS[:2]:
-        for p in list(POLICIES)[1:]:
-            saved = (day.loc['spread'] - day.loc[p])['energy_per_job'].to_numpy()
-            extra = (day.loc[p] - day.loc['spread'])[unit].to_numpy()
-            b_saved, b_extra = saved[draws].mean(axis=1), extra[draws].mean(axis=1)
-            b = np.where(b_extra > 0, b_saved / np.where(b_extra > 0, b_extra, 1), np.inf)
-            lo, hi = np.percentile(b, [2.5, 97.5], method='nearest')
-            print(f"{unit:22s} {p:16s} {saved.mean() / extra.mean():6.0f} [{lo:.0f}, {hi:.0f}]")
+        print(f"{unit:22s}", *(f"{p} {-d.energy_per_job[p] / d[unit][p]:.0f}"
+                               for p in POLICIES if p != 'spread'), sep='  ')
 
 
 if __name__ == '__main__':

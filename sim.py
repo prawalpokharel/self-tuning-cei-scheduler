@@ -40,10 +40,15 @@ class Cluster:
     n_central: int = 8          # high-centrality tier
     c_low: float = 0.2
     c_high: float = 1.0
+    central_nodes: tuple = None # ids of the central tier (None: nodes 0..n_central-1)
     fail_nodes: tuple = None    # nodes lost at fail_epoch (None: the central tier)
     def __post_init__(self):
         self.centrality = np.full(self.n_nodes, self.c_low)
-        self.centrality[: self.n_central] = self.c_high
+        self.tier = (np.arange(self.n_central) if self.central_nodes is None
+                     else np.asarray(self.central_nodes, dtype=int))
+        self.centrality[self.tier] = self.c_high
+        if not 0.0 <= self.throttle < 1.0:
+            raise ValueError('throttle must be in [0, 1)')
         self.avail = np.ones(self.n_nodes, dtype=bool)
 
 def node_power(u, cl):
@@ -149,13 +154,15 @@ class EnergyOnly(Scheduler):
             if len(act) <= 1: break
             light = act[np.argmin(u[act])]
             vict = [j for j in running if j.node == light]
-            ok = True
+            ok, planned = True, len(moves)
             for j in vict:
                 tg = [i for i in act if i != light and self.cl.cap - u[i] >= j.demand]
                 if not tg: ok = False; break
                 t = max(tg, key=lambda i: u[i])
                 moves.append((j, t)); u[t] += j.demand; u[light] -= j.demand
-            if not ok: break
+            if not ok:
+                del moves[planned:]     # the node cannot be emptied, so move nothing
+                break
         return moves
 
 class CarbonOnly(EnergyOnly):
@@ -201,7 +208,9 @@ class CEI(Scheduler):
             hot = np.where(T > self.cl.soft_T)[0]
             if len(hot) == 0: break
             h = hot[np.argmax(T[hot])]
-            vict = sorted([j for j in running if j.node == h], key=lambda j: j.demand)
+            # j.node is only updated after rebalance() returns, so skip jobs already moved
+            vict = sorted([j for j in running if j.node == h and all(j is not m[0] for m in moves)],
+                          key=lambda j: j.demand)
             if not vict: break
             j = vict[0]
             tg = [i for i in range(self.cl.n_nodes)
@@ -266,14 +275,14 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     viol_epochs = 0; thermal_var = []; epochs_run = 0
     cool_excess = 0.0
     gpus_migrated = 0.0; node_starts = 0; empty_node_epochs = 0; was_on = np.zeros(cl.n_nodes, dtype=bool)
-    for t in range(horizon * 2):                     # allow drain
+    for t in range(horizon * 6):                     # drain; stops once all jobs finish
         epochs_run += 1
         m0 = migrations
         if fail_epoch is not None and t == fail_epoch:
-            tier = np.arange(cl.n_central)
+            tier = cl.tier
             tot = used.sum()
             load_central_pre = 100.0 * used[tier].sum() / tot if tot > 0 else 0.0
-            failed = tier if cl.fail_nodes is None else np.asarray(cl.fail_nodes)
+            failed = tier if cl.fail_nodes is None else np.asarray(cl.fail_nodes, dtype=int)
             load_failed_pre = 100.0 * used[failed].sum() / tot if tot > 0 else 0.0
             dead = [j for j in running if j.node in failed]
             jobs_lost = len(dead)
@@ -291,7 +300,8 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             was_deferred = getattr(j, '_was_def', False)
             if sched.wants_defer(j, t, carbon_fn) and t - j.arrival < j.defer_limit:
                 j._was_def = True; nq.append(j); continue
-            if was_deferred and isinstance(sched, CEI) and released >= getattr(sched,'release_cap',4):
+            if (was_deferred and t - j.arrival < j.defer_limit
+                    and isinstance(sched, CEI) and released >= getattr(sched,'release_cap',4)):
                 nq.append(j); continue          # resilience-capped release
             if was_deferred: released += 1
             node = (sched.place(j, used, T, carbon_fn(t)) if isinstance(sched, CEI)
@@ -353,11 +363,11 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             lam_traj.append(sched.lam)
         if isinstance(sched, CEI): sched.recalibrate(T)
         if t >= horizon and not running and not queue: break
-    n_done = max(1, len(done))
+    n_done = len(done) or np.nan         # per-job metrics are undefined with no completed job
     viol_rate = 100.0 * sum(j.violated for j in done) / n_done
     # service metrics over completed jobs; slowdown = turnaround / ideal runtime
-    wait = np.array([j.start - j.arrival for j in done] or [0]) * EPOCH_MIN
-    slow = np.array([(j.finish - j.arrival) / j.duration for j in done] or [1.0])
+    wait = np.array([j.start - j.arrival for j in done] or [np.nan]) * EPOCH_MIN
+    slow = np.array([(j.finish - j.arrival) / j.duration for j in done] or [np.nan])
     pue = 1.05 + 0.9 * cool_excess / (epochs_run * cl.n_nodes)
     lam_min = getattr(sched, 'lam_min', 0.15)
     lam_bar = float(np.mean(lam_traj)) if lam_traj else None
