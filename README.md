@@ -20,9 +20,9 @@ save more energy violate far more often:
 | energy-only | -34.9% | 84.8% |
 | carbon-only | -34.9% | 84.2% |
 
-Means over the 10 replications in `results/e1_philly_final.csv`. The CEI-adaptive
-saving ranges from 0.5% to 13.1% across them. See Notes for how a violation is
-counted.
+Means over the 10 replications in `results/e1_philly_final.csv`. In individual
+replications the CEI-adaptive saving ranges from 0.5% to 13.1% and its violation
+rate from 0.4% to 24.2%. See Notes for how a violation is counted.
 
 ## Contents
 - `sim.py` — discrete-event cluster simulator: 40 nodes x 8 GPUs, 5-min epochs,
