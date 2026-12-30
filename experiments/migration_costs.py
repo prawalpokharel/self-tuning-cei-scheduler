@@ -6,7 +6,7 @@ back, or for an empty node's standby draw. This script adds
     any scheduling decision, so they are applied to the run's counters.
   - migration downtime: progress lost per move while the GPUs stay held. This
     does change the run, so it is simulated.
-The cost levels are illustrative assumptions, not measurements. Migration energy
+The cost levels are assumptions, not measurements of migration energy. It
 is charged per move or per GPU moved, because the policies move jobs of very
 different sizes and the choice of unit changes the comparison.
 
@@ -85,12 +85,13 @@ def main():
             print(f"{label:20s}", *(f"{p} {save[p]:.1f} ({wins[p]}) "
                                     f"[{day[p].mean() - half[p]:.1f}, {day[p].mean() + half[p]:.1f}]"
                                     for p in POLICIES if p != 'spread'), sep='  ')
+    # capped-5 migrates about as often as spread, so it has no meaningful break-even
     print("\nBreak-even vs. spread, no downtime (Wh, ratio of means; point estimates only)")
     m = df[df.downtime_min == 0].groupby('policy')[['energy_per_job'] + COUNTS].mean()
     d = m - m.loc['spread']
     for unit in COUNTS[:2]:
         print(f"{unit:22s}", *(f"{p} {-d.energy_per_job[p] / d[unit][p]:.0f}"
-                               for p in POLICIES if p != 'spread'), sep='  ')
+                               for p in POLICIES if p not in ('spread', 'capped-5')), sep='  ')
 
 
 if __name__ == '__main__':

@@ -1,4 +1,4 @@
-"""A simple thermal-aware baseline, and more trace days (audit addition, not in the paper).
+"""A simple thermal-aware baseline, and more trace days. Not in the paper.
 
 CappedPacking places a job on the fullest node that ends at or below CAP GPUs, else
 on the emptiest node. It never migrates by itself. Steady-state temperature in
@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS  # noqa: E402
 from philly_adapter import load_philly, window_workload  # noqa: E402
-from sim import CEI, Cluster, Scheduler, Spread, fit_nodes, run  # noqa: E402
+from sim import CEI, Scheduler, Spread, fit_nodes, run  # noqa: E402
 
 
 class CappedPacking(Scheduler):
@@ -41,8 +41,10 @@ class CappedPacking(Scheduler):
 
 
 class CappedCEI(CEI):
+    cap = 5
+
     def place(self, job, used, T, g_epoch=None):
-        ok = self.cl.avail & (used + job.demand <= 5 + 1e-9)
+        ok = self.cl.avail & (used + job.demand <= self.cap + 1e-9)
         if not ok.any():
             return super().place(job, used, T, g_epoch)
         avail, self.cl.avail = self.cl.avail, ok
@@ -65,17 +67,22 @@ def one(task):
     cls, kw = POLICIES[policy]
     r = run(cls, seed=0, jobs=jobs, **kw)
     f = run(cls, seed=0, jobs=jobs, fail_epoch=144, **kw)
-    racks = [f] + [run(cls, seed=0, jobs=jobs, fail_epoch=144, cluster=Cluster(
-        fail_nodes=tuple(range(8 * k, 8 * k + 8))), **kw) for k in range(1, 5)] if part == 'paper' else []
     return dict(part=part, day=day, subsample=sub, policy=policy, n_jobs=len(jobs),
                 energy_per_job=r['energy_per_job'], sla_viol=r['sla_viol'],
                 sla_viol_gpu_h=r['sla_viol_gpu_h'],
                 empty_node_h_per_job=r['empty_node_epochs'] / 12 / r['jobs_done'],
                 migrations_per_job=r['migrations'] / r['jobs_done'], wait_mean_min=r['wait_mean_min'],
                 jobs_unfinished=r['jobs_unfinished'],
-                central_jobs_lost=f['jobs_lost'], central_gpu_h_lost=f['gpu_h_lost'],
-                any_rack_jobs_lost=np.mean([x['jobs_lost'] for x in racks]) if racks else None,
-                any_rack_gpu_h_lost=np.mean([x['gpu_h_lost'] for x in racks]) if racks else None)
+                central_jobs_lost=f['jobs_lost'], central_gpu_h_lost=f['gpu_h_lost'])
+
+
+def week_bootstrap(x, n=10_000):
+    """Mean of daily values and its 95% interval, resampling whole weeks."""
+    week = pd.to_datetime(x.index).to_period('W').astype(str)
+    total, count = x.groupby(week).agg(['sum', 'count']).to_numpy(float).T
+    pick = np.random.default_rng(0).integers(0, len(total), (n, len(total)))
+    lo, hi = np.percentile(total[pick].sum(1) / count[pick].sum(1), [2.5, 97.5])
+    return f"{x.mean():.1f} [{lo:.1f}, {hi:.1f}]"
 
 
 def main():
@@ -102,6 +109,15 @@ def main():
         m = d.groupby('policy').mean(numeric_only=True).drop(columns=['subsample', 'n_jobs'])
         m.insert(0, 'saving_%', 100 * (1 - m.energy_per_job / m.energy_per_job['spread']))
         print(f"\n{part}: {d.groupby(['day', 'subsample']).ngroups} windows\n{m.round(2).to_string()}")
+
+    days = df[df.part == 'all days'].pivot(index='day', columns='policy')
+    energy, viol, lost = (days[c] for c in ('energy_per_job', 'sla_viol', 'central_gpu_h_lost'))
+    print("\nall days, difference from spread: mean of daily values [95% interval over weeks]")
+    for p in POLICIES:
+        if p != 'spread':
+            print(f"{p:26s} saving % {week_bootstrap(100 * (1 - energy[p] / energy.spread))}"
+                  f"  violations, points {week_bootstrap(viol[p] - viol.spread)}"
+                  f"  GPU-h lost, central failure {week_bootstrap(lost[p] - lost.spread)}")
 
 
 if __name__ == '__main__':

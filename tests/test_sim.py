@@ -5,7 +5,8 @@ import sys
 import numpy as np
 import pytest
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [ROOT, os.path.join(ROOT, 'experiments')]
 import sim  # noqa: E402
 from sim import CEI, Cluster, EnergyOnly, Job, Scheduler, node_power, run  # noqa: E402
 
@@ -43,9 +44,7 @@ def ledger(monkeypatch):
                 true[dst] += j.demand
             assert (true <= self.cl.cap + 1e-9).all() and (true >= -1e-9).all()
             if isinstance(self, EnergyOnly):
-                left = {j.node for j in running} - {j.node for j, _ in moves}
                 for n in {j.node for j, _ in moves}:
-                    assert n not in left
                     assert {j.jid for j in running if j.node == n} <= {j.jid for j, _ in moves}, 'partial drain'
             seen.extend(moves)
             return moves
@@ -257,7 +256,6 @@ def test_small_cluster():
 
 
 def test_capped_packing_placement():
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'experiments'))
     from capped_packing import CappedPacking
     s, used = CappedPacking(Cluster(), 0, cap=5), np.zeros(40)
     used[10], used[20] = 4, 3
@@ -286,3 +284,64 @@ def test_failed_nodes_go_cold():
     r = go('spread', [job(0, demand=6.0, duration=40)], fail_epoch=20)
     T = np.array([0.81 * (1 - 0.7 ** (t + 1)) for t in range(20)])     # one warm node of 40
     assert r['thermal_var'] == pytest.approx((T ** 2).sum() * (1 / 40 - 1 / 1600) / 289)
+
+
+# ---------------- CEI placement, migration and release rules
+
+def test_failed_placements_do_not_use_the_release_cap():
+    """Four 9-GPU jobs never fit. The four small jobs behind them still start at epoch 10."""
+    jobs = [job(i, demand=9.0 if i < 4 else 1.0, duration=6, defer=True) for i in range(8)]
+    r = run(CEI, 0, jobs=jobs, carbon=True, carbon_fn=lambda t: 1e9 if t < 10 else 0.0)
+    assert (r['jobs_done'], r['wait_mean_min']) == (4, 50)
+
+
+def test_cei_skips_a_move_worth_less_than_its_penalty():
+    used, T = np.full(40, 4.0), np.zeros(40)
+    used[10], T[10] = 6, 0.8
+    j = job(0)
+    j.node = 10
+    s = scheduler('CEI-static')
+    gain = s._J_after(used, j, 10, 11, 0) - s._J(used)
+    assert 0 < gain < s.w_m
+    assert s.rebalance([j], used, T, 0, lambda t: 0.0) == []
+
+
+def test_cei_avoids_warm_nodes():
+    s, used, T = scheduler('CEI-static'), np.zeros(40), np.zeros(40)
+    first = s.place(job(0), used, T)
+    T[first] = 0.75             # above 0.95 x 0.78
+    assert s.place(job(0), used, T) != first
+
+
+@pytest.mark.parametrize('carbon,wait', [(301.0, 48 * 5), (299.0, 0)])
+def test_carbon_only_defers_when_carbon_is_high(carbon, wait):
+    r = go('carbon-only', [job(0, duration=6, defer=True)], carbon_fn=lambda t: carbon)
+    assert r['wait_mean_min'] == wait
+
+
+def test_carbon_uses_each_epochs_intensity():
+    r = go('spread', [job(0, demand=8.0, duration=5)], carbon_fn=lambda t: 100.0 * t)
+    assert r['carbon_per_job'] == pytest.approx(1500 / 12 / 1000 * 100 * (0 + 1 + 2 + 3 + 4))
+
+
+def test_queued_time_is_not_lost_work():
+    r = go('spread', [job(0, demand=8.0, duration=6), job(1, demand=8.0, duration=50)],
+           fail_epoch=20, cluster=Cluster(n_nodes=1))
+    assert r['gpu_h_lost'] == pytest.approx(8 * (20 - 6) / 12)
+
+
+def test_p95_wait():
+    r = go('spread', [job(i, demand=8.0, duration=6) for i in range(3)], cluster=Cluster(n_nodes=1))
+    assert r['wait_p95_min'] == pytest.approx(57)       # waits of 0, 30 and 60 minutes
+
+
+def test_capped_cei_and_avoiding_the_central_tier():
+    from capped_packing import CappedCEI, CappedPacking
+    used = np.full(40, 5.0)
+    used[3] = 3
+    assert CEI(Cluster(), 0).place(job(0, demand=2.0), used, np.zeros(40)) != 3
+    assert CappedCEI(Cluster(), 0).place(job(0, demand=2.0), used, np.zeros(40)) == 3
+    used[:] = 0
+    used[2], used[20] = 3, 2
+    assert CappedPacking(Cluster(), 0, cap=5).place(job(0), used, None) == 2
+    assert CappedPacking(Cluster(), 0, cap=5, avoid_central=True).place(job(0), used, None) == 20

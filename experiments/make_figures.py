@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Regenerate the paper's four figures from the results CSVs.
+"""Draw the paper's four figures from the current results CSVs.
 
     python experiments/make_figures.py            # run from the repo root
 
-Reads results/*.csv (produced by experiments/run_all.py) and writes the four
-PNGs into figures/. These reproduce the figures in the paper from the released
-data; exact styling may differ from the published version.
+Reads the CSVs written by run_all.py and capped_packing.py and writes four PNGs into
+figures/. The figures as published are in figures/paper/. The governance map differs
+from the published one: it adds capped packing and has no "safe operating region".
 """
 import os
 import sys
