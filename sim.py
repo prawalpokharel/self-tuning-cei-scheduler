@@ -4,7 +4,7 @@ P_idle=550W, P_peak=1500W, k=1.2, first-order thermal inertia, soft/hard
 thermal thresholds, high-centrality node tier.
 """
 import numpy as np
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 EPOCH_MIN = 5.0
 EPOCH_H = EPOCH_MIN / 60.0
@@ -22,6 +22,7 @@ class Job:
     node: int = -1
     remaining: int = 0
     violated: bool = False
+    finish: int = -1      # epoch index at which the job has completed
     migrations: int = 0
 
 @dataclass
@@ -34,6 +35,7 @@ class Cluster:
     alpha_T: float = 0.7        # thermal inertia
     soft_T: float = 0.78        # service-degrading threshold
     hard_T: float = 0.92        # forced shed threshold
+    throttle: float = 0.0       # fraction of speed lost at hard_T (linear from soft_T)
     n_central: int = 8          # high-centrality tier
     c_low: float = 0.2
     c_high: float = 1.0
@@ -246,8 +248,8 @@ class CEI(Scheduler):
 
 # ---------------- engine ----------------
 def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
-        record_ts=False, record_lam=False, fail_epoch=None, **kw):
-    cl = Cluster()
+        record_ts=False, record_lam=False, fail_epoch=None, cluster=None, **kw):
+    cl = replace(cluster) if cluster is not None else Cluster()   # fresh state per run
     sched = scheduler_cls(cl, seed=seed, **kw)
     if jobs is None:
         jobs = synthetic_workload(seed, horizon)
@@ -314,6 +316,10 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
             viol_epochs += 1
             for j in running:
                 if hot[j.node]: j.violated = True
+        # progress a throttled node fails to make this epoch (0 when throttle is 0)
+        lost = cl.throttle * np.clip((T - cl.soft_T) / (cl.hard_T - cl.soft_T), 0.0, 1.0)
+        for j in running:
+            j.finish = t + 1; j.remaining += lost[j.node]
         cool_excess += np.clip(T - 0.6, 0, None).sum()
         thermal_var.append(T.var())
         # progress jobs
@@ -334,6 +340,9 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         if t >= horizon and not running and not queue: break
     n_done = max(1, len(done))
     viol_rate = 100.0 * sum(j.violated for j in done) / n_done
+    # service metrics over completed jobs; slowdown = turnaround / ideal runtime
+    wait = np.array([j.start - j.arrival for j in done] or [0]) * EPOCH_MIN
+    slow = np.array([(j.finish - j.arrival) / j.duration for j in done] or [1.0])
     pue = 1.05 + 0.9 * cool_excess / (epochs_run * cl.n_nodes)
     lam_min = getattr(sched, 'lam_min', 0.15)
     lam_bar = float(np.mean(lam_traj)) if lam_traj else None
@@ -346,6 +355,9 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 thermal_var=float(np.mean(thermal_var)),
                 carbon_per_job=carbon_g / n_done,
                 jobs_done=len(done), lam_final=getattr(sched, 'lam', None),
+                jobs_unfinished=len(jobs) - len(done) - jobs_lost,
+                wait_mean_min=float(wait.mean()), wait_p95_min=float(np.percentile(wait, 95)),
+                slowdown_mean=float(slow.mean()), slowdown_p95=float(np.percentile(slow, 95)),
                 lam_bar=lam_bar, floor_pct=floor_pct,
                 ts_migr=ts_migr if record_ts else None,
                 load_central_pre=load_central_pre, jobs_lost=jobs_lost)

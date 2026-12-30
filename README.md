@@ -45,6 +45,13 @@ Every reported number regenerates from the fixed seeds in the scripts.
 - The SLA-violation metric is conservative (any epoch above the soft thermal
   threshold marks every job on that node); absolute rates are meaningful as
   paired comparisons under a common model.
+- `experiments/service_metrics.py` adds queue delay and slowdown
+  (`results/e8_service_metrics.csv`). At the paper's load almost no job waits
+  under any of the four policies tested, so queue delay does not separate them.
+  If hot nodes are also assumed to run slower (`Cluster.throttle`, off by
+  default), it is the packing policies that slow down: with half speed at the
+  hard threshold, mean slowdown is 1.36 for energy-only, 1.24 for bin-packing
+  and 1.02 for both spread and CEI-adaptive. The throttle levels are assumptions.
 - The Philly trace is not redistributed here; `download_trace.py` retrieves it
   from the original CC-BY source.
 - Reproduction fidelity: Table II (scheduler comparison) and the synthetic knee
