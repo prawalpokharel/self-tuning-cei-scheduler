@@ -8,6 +8,11 @@ trace days x 15 grid days (every 25th day of the year in grid_days.py):
   - signal 12 h off: the same rule reads the grid 12 hours later, so jobs are held back
     at the wrong times (and for somewhat less time). Carbon is still that of the true grid.
 
+It also bounds the effect of curtailment. When wind or solar is being curtailed, extra
+demand adds almost no emissions, which the marginal factors of grid_days.py miss. ERCOT's
+fuel data does not show curtailment, so the bound sets the marginal factor to 0 in the 5, 10
+or 20% of the year's intervals with the highest share of wind and solar.
+
     python experiments/carbon_controls.py     # run from the repo root
 
 Writes results/e13_carbon_controls.csv (one row per trace day x grid day x policy).
@@ -23,12 +28,20 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS, ercot_ci, workloads  # noqa: E402
 from capped_packing import CappedPacking  # noqa: E402
-from grid_days import ADAPTIVE, AVG, GRID, MARG, STARTS, factors, two_way  # noqa: E402
+from grid_days import ADAPTIVE, AVG, EF, GRID, MARG, STARTS, factors, two_way  # noqa: E402
 from philly_adapter import load_philly, window_workload  # noqa: E402
 from sim import CEI, EPOCH_H, Spread, run  # noqa: E402
 
 STEP, HALF_DAY, EPOCHS = 25, 48, 288 * 6      # grid days, 15-minute intervals, epochs
 COLS = ['energy', 'carbon, average', 'carbon, marginal']
+CURTAILED = [5, 10, 20]                       # % of intervals with a marginal factor of 0
+
+
+def curtailed_marginal(pct):
+    """Marginal factor with 0 in the pct% of intervals with the most wind and solar."""
+    gen = GRID[list(EF)].clip(lower=0)
+    share = ((gen.Wind + gen.Solar) / gen.sum(axis=1)).to_numpy()
+    return np.where(share >= np.percentile(share, 100 - pct), 0.0, MARG)
 
 
 class RecordingCEI(CEI):
@@ -69,6 +82,7 @@ def signals(part, start):
 def one(task):
     part, day, sub, seed, start, jobs = task
     avg, marg, off, thresh = signals(part, start)
+    zeroed = {} if part == 'paper' else {p: factors(curtailed_marginal(p), start, EPOCHS) for p in CURTAILED}
     path, rows = [], []
 
     def go(policy, cls, signal=avg, **kw):
@@ -80,7 +94,8 @@ def one(task):
                          grid_day='2026-07-19' if part == 'paper' else GRID.date[start], policy=policy,
                          kwh=kwh.sum(), kg_avg=(kwh * avg[:n]).sum() / 1000,
                          kg_marg=(kwh * marg[:n]).sum() / 1000, sla_viol=r['sla_viol'],
-                         wait_mean_min=r['wait_mean_min'], slowdown_mean=r['slowdown_mean']))
+                         wait_mean_min=r['wait_mean_min'], slowdown_mean=r['slowdown_mean'],
+                         **{f'kg_marg_curt{p}': (kwh * z[:n]).sum() / 1000 for p, z in zeroed.items()}))
 
     defer = dict(carbon=True, defer_thresh=thresh)
     go('spread', Spread)
@@ -124,6 +139,12 @@ def main():
         out = [f"{c} {two_way((save[c][p] - (save[c][base] if base else 0)).unstack())}" for c in COLS]
         v = y.sla_viol[p] - y.sla_viol[base or 'spread']
         print(f"{p.strip() + (' minus ' + base if base else ''):42s}", *out, f"violations {two_way(v.unstack())}", sep='  ')
+
+    print("\nadded by deferral, marginal factor, with 0 in the windiest and sunniest intervals (points)")
+    for pct in CURTAILED:
+        s = 100 * (1 - y[f'kg_marg_curt{pct}'].div(y[f'kg_marg_curt{pct}']['spread'], axis=0))
+        print(f"{pct:3d}% of intervals:", *(f"{b} {two_way((s[p] - s[b]).unstack())}" for p, b in
+              (('CEI-adaptive + deferral', 'CEI-adaptive'), ('capped-5 + deferral', 'capped-5'))), sep='  ')
 
 
 if __name__ == '__main__':

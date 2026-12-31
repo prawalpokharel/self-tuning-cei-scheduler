@@ -9,6 +9,16 @@ how little load it puts on the *central tier*, 8 of the 40 nodes that are treate
 critical. &lambda; is the weight given to energy instead. CEI-adaptive adjusts &lambda;
 as it runs, and CEI-static keeps it fixed.
 
+## Quick start
+```
+pip install -r requirements.txt pytest
+python -m pytest tests -q              # a few seconds, no trace needed
+python download_trace.py               # 1.06 GB download; keeps one 39 MB file
+python experiments/run_all.py e1       # the scheduler comparison below
+```
+`results/` already holds every output, so the numbers here can be checked without running
+anything. [Setup](#setup) lists the commands for all experiments.
+
 ## Main trade-off
 On the Philly trace, CEI-adaptive uses about 5% less energy per job than spread,
 and its SLA-violation rate is 8.3% against 1.2% for spread. A simple baseline
@@ -217,10 +227,29 @@ from extra demand, which is closer to what moving a job changes. Savings vs. spr
   ranges from -1.8 to 8.6 points by grid day, and is smallest in spring (1.8) and largest
   in winter (3.7).
 - The marginal factors are estimates, from a regression of hourly changes in emissions on
-  hourly changes in demand. They assume that thermal plants meet the extra demand. In hours
-  when wind or solar is curtailed, the true marginal factor is lower, and deferral into
-  those hours would save more than shown here.
+  hourly changes in demand. They assume that thermal plants meet the extra demand, which is
+  wrong in hours when wind or solar is curtailed (see below).
 - Emission factors are lifecycle values per fuel, and battery discharge counts as zero.
+
+**Curtailment could raise the marginal-factor gain.** When wind or solar is being curtailed,
+extra demand adds almost no emissions. ERCOT's fuel data does not show those hours, so this is
+a bound: with the marginal factor set to 0 in the 5%, 10% or 20% of intervals with the most
+wind and solar, deferral adds 2.0 [1.3, 2.9], 2.4 [1.5, 3.5] or 3.2 [1.9, 4.8] points to
+CEI-adaptive's carbon saving, against 1.6 [1.1, 2.1] without that change (49 trace days on 15
+grid days).
+
+**Four days of continuous arrivals give a similar gain.** The runs above start with an empty
+cluster and one day of jobs. With four trace days submitted without a break (7 blocks on 15
+grid days, `results/e15_multi_day.csv`), deferral adds 3.0 points of carbon saving [2.1, 4.1]
+with average factors and 1.0 [0.4, 1.6] with marginal ones. The 7 blocks fall in 5 weeks, so
+these intervals are rough.
+
+| Continuous days | Energy saving | Carbon saving, average factor | Carbon saving, marginal factor | SLA violations | Mean wait, min |
+|---|---|---|---|---|---|
+| CEI-adaptive | 2.5% | 2.5% | 2.5% | 12.5% | 0 |
+| with deferral | 3.4% | 5.5% | 3.4% | 15.9% | 59 |
+| capped packing, 5 GPUs | 19.1% | 19.4% | 19.1% | 8.7% | 0 |
+| capped packing with deferral | 18.9% | 20.8% | 18.9% | 22.1% | 46 |
 
 **Controls.** The same 49 trace days on 15 of the grid days (every 25th day,
 `results/e13_carbon_controls.csv`). On these days deferral adds slightly more than on all 73:
@@ -283,13 +312,14 @@ out the published map's "safe operating region", which has no stated definition.
     - `convergence` &rarr; Section VI-C convergence readout (prints)
     - `sensitivity` &rarr; Table III (clip-floor / dead-band sweep) &rarr; `results/e6_sensitivity.csv`
 - `experiments/capped_packing.py` — the 5-GPU baseline and the 49 trace days. Not in the
-  paper, like the next seven scripts.
+  paper, like the next eight scripts.
 - `experiments/carbon_breakdown.py` — splits deferral's carbon saving into energy and carbon
   intensity, by trace day and over the 49 days.
 - `experiments/grid_days.py` — deferral on 73 ERCOT days, with average and marginal
   emission factors.
 - `experiments/carbon_controls.py` — deferral against capped packing, with &lambda; held and
-  with a shifted grid signal.
+  with a shifted grid signal, and the curtailment bound.
+- `experiments/multi_day.py` — deferral on four days of continuous arrivals.
 - `experiments/power_sensitivity.py` — energy savings with other power and thermal constants.
 - `experiments/failure_scenarios.py` — failures of other racks and of random nodes
   (`results/e7_failure_scenarios.csv`).
@@ -299,7 +329,8 @@ out the published map's "safe operating region", which has no stated definition.
 - `experiments/make_figures.py` — draws the four figures into `figures/`. The figures as
   published are in `figures/paper/`.
 - `results/` — CSV output of every experiment.
-- `tests/` — `python -m pytest tests -q` (needs `pip install pytest`, not the trace).
+- `tests/` — `python -m pytest tests -q` (needs `pip install pytest`, not the trace). They also
+  check the README's result tables against `results/`, and run on every pull request.
 
 ## Setup
 ```
@@ -307,12 +338,16 @@ pip install -r requirements.txt
 python download_trace.py
 python experiments/run_all.py all
 for s in failure_scenarios service_metrics migration_costs capped_packing carbon_breakdown grid_days \
-    carbon_controls power_sensitivity; do
+    carbon_controls multi_day power_sensitivity; do
   python experiments/$s.py
 done
 python experiments/make_figures.py
 ```
 The CSVs, figures and printed intervals regenerate from the fixed seeds in the scripts.
+Everything after the download takes about 6.5 minutes on an 18-core laptop. The longest
+steps are `run_all.py all` (1.5 minutes on one core), `grid_days.py` and `carbon_controls.py`
+(1.5 minutes each on all cores). The results were generated with Python 3.9, numpy 2.0 and
+pandas 2.3. The tests also pass with Python 3.12, numpy 2.6 and pandas 3.1.
 
 ## Notes
 - An SLA violation here means that a job's node was above the soft thermal threshold
