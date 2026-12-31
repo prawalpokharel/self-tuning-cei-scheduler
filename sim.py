@@ -259,7 +259,7 @@ class CEI(Scheduler):
 
 # ---------------- engine ----------------
 def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
-        record_ts=False, record_lam=False, fail_epoch=None, cluster=None, **kw):
+        record_ts=False, record_lam=False, record_power=False, fail_epoch=None, cluster=None, **kw):
     cl = replace(cluster) if cluster is not None else Cluster()   # fresh state per run
     sched = scheduler_cls(cl, seed=seed, **kw)
     if jobs is None:
@@ -269,7 +269,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
     for j in jobs: by_arrival.setdefault(j.arrival, []).append(j)
     used = np.zeros(cl.n_nodes); T = np.zeros(cl.n_nodes)
     running, queue, done = [], [], []
-    ts_migr = []; lam_traj = []; load_central_pre = None; jobs_lost = 0
+    ts_migr = []; ts_power = []; lam_traj = []; load_central_pre = None; jobs_lost = 0
     load_failed_pre = None; gpu_h_lost = gpu_h_unfinished = 0.0
     energy_wh = 0.0; carbon_g = 0.0; migrations = 0
     viol_epochs = 0; thermal_var = []; epochs_run = 0
@@ -334,6 +334,7 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
         node_starts += int((is_on & ~was_on).sum()); empty_node_epochs += int((~is_on).sum())
         was_on = is_on
         energy_wh += pw * EPOCH_H
+        if record_power: ts_power.append(float(pw))
         carbon_g += pw * EPOCH_H / 1000.0 * carbon_fn(t)
         hot = T > cl.soft_T
         if hot.any():
@@ -391,7 +392,8 @@ def run(scheduler_cls, seed, jobs=None, horizon=288, carbon_fn=diurnal_carbon,
                 ts_migr=ts_migr if record_ts else None,
                 load_central_pre=load_central_pre, jobs_lost=jobs_lost,
                 load_failed_pre=load_failed_pre,
-                gpu_h_lost=gpu_h_lost, gpu_h_unfinished=gpu_h_unfinished)
+                gpu_h_lost=gpu_h_lost, gpu_h_unfinished=gpu_h_unfinished,
+                **(dict(ts_power=ts_power) if record_power else {}))
 
 SCHEDULERS = {
     'bin-packing': (BinPacking, {}),

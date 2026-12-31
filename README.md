@@ -29,6 +29,13 @@ that is not in the paper does better on both: packing jobs onto a node only up t
 | CEI-static (&lambda;=0.65) with the 5-GPU cap (not in the paper) | -18.4% | 1.7% |
 | capped packing, 5 GPUs (not in the paper) | -23.8% | 1.6% |
 
+Holding back training jobs until the grid is cleaner (deferral) raises CEI-adaptive's
+carbon saving from 5.4% to 11.8%, and its violation rate from 8.3% to 21.5%. Over a year of
+grid days the added saving is smaller: 2.9 points with average emission factors and 1.2 with
+marginal ones. The held-back jobs pay for it in delay: 85 minutes per job on average over all
+jobs. Capped packing saves 24.1% of carbon with no delay. See
+[Carbon and deferral](#carbon-and-deferral).
+
 These compare mean energy per job over 10 windows (`results/e1_philly_final.csv`,
 `results/e10_capped_packing.csv`). The 10 windows are 5 trace days with 2 overlapping
 job subsamples each, so there are 5 independent days at most. Averaging CEI-adaptive's
@@ -52,9 +59,32 @@ violation rate on these days is 5.3%.
 
 | Policy | Energy saving | Extra SLA violations | Extra GPU-hours lost if the central tier fails |
 |---|---|---|---|
-| CEI-adaptive | 3.4% [2.6, 4.2] | 4.9 points [1.5, 9.6] | -17 [-49, 18] |
-| CEI-static (&lambda;=0.65) with the 5-GPU cap | 17.7% [15.6, 19.8] | 0.5 points [-0.1, 1.3] | -47 [-69, -18] |
-| capped packing, 5 GPUs | 22.5% [20.6, 24.7] | 0.6 points [-0.1, 1.6] | 53 [42, 69] |
+| CEI-adaptive | 3.4% [2.6, 4.2] | 4.9 points [1.5, 9.6] | 10 [-9, 31] |
+| CEI-adaptive with the 5-GPU cap | 3.5% [2.7, 4.2] | 0.2 points [-0.1, 0.6] | 2 [-17, 24] |
+| CEI-static (&lambda;=0.65) with the 5-GPU cap | 17.7% [15.6, 19.8] | 0.5 points [-0.1, 1.3] | -27 [-39, -14] |
+| capped packing, 5 GPUs | 22.5% [20.6, 24.7] | 0.6 points [-0.1, 1.6] | 0 [-8, 7] |
+
+The last column places the central tier on random nodes (mean of 3 placements), for the
+reason given under [Failures](#failures). Adding the cap to CEI-adaptive removes nearly all
+of its extra violations and costs no energy.
+
+**The ranking holds for other power and thermal constants, but the size of the saving does
+not.** Energy saving over the 49 days with one constant changed
+(`results/e14_power_sensitivity.csv`):
+
+| Setting | CEI-adaptive | CEI-static (&lambda;=0.65) with the cap | capped packing |
+|---|---|---|---|
+| model as published: 550 W idle, exponent 1.2 | 3.4% | 17.7% | 22.5% |
+| active node idles at 300 W | 1.4% | 7.4% | 13.6% |
+| active node idles at 800 W | 4.9% | 25.0% | 28.5% |
+| power exponent 1.0 | 3.6% | 18.8% | 23.3% |
+| power exponent 0.7 | 4.2% | 21.3% | 25.7% |
+| soft / hard thermal threshold 0.70 / 0.84 | 3.3% | 18.0% | 22.5% |
+| soft / hard thermal threshold 0.85 / 0.92 | 3.6% | 18.0% | 22.5% |
+
+CEI-adaptive adds 3.4 to 5.0 points of violations in these settings, and capped packing 0.2
+to 0.6. With the soft threshold at 0.85 the cap can rise to 6 GPUs, which saves 25.0% and
+adds 0.4 points.
 
 ## Failures
 **When the central tier fails, CEI-adaptive loses fewer jobs than spread, but not clearly
@@ -73,9 +103,14 @@ longer. Means over the 10 windows:
   helps only if the tier it avoids is more likely to fail than the others.
 - The GPU-hours result changes with the time of failure: 32 vs 29 at 6 h and 72 vs 128 at
   18 h. The intervals for the central tier include zero at all three times.
-- Capped packing loses more jobs than spread when the central tier fails (27.8 vs 18.7).
-  A version that also avoids central nodes loses 1.7, with 24.0% saving and 8.1%
-  violations.
+- The second row is the fair comparison. Ties between equal nodes go to the lowest node
+  number, so with the central tier at nodes 0 to 7 the policies that ignore it fill it first.
+- Capped packing loses about as many jobs as spread when the central tier is on random nodes
+  (15.3 vs 15.1). Its higher loss with the tier at nodes 0 to 7 (27.8 vs 18.7) comes from
+  that node numbering.
+- CEI-static (&lambda;=0.65) with the 5-GPU cap is the policy in the 49-day table that loses
+  clearly fewer GPU-hours than spread. Capped packing that also avoids central nodes does
+  too, but with 4.0 points more violations than spread.
 
 ## Migration costs
 The paper's model charges nothing for a migration. Energy saving vs. spread when it does
@@ -102,7 +137,9 @@ The paper's model charges nothing for a migration. Energy saving vs. spread when
 
 ## Queue delay and slowdown
 In the paper's model heat never slows a job, so high violation rates cannot appear as
-slowdown. Almost no job waits, and mean slowdown is 1.00 to 1.01 for every policy tested.
+slowdown. For the policies that start jobs at once, almost no job waits and mean slowdown is
+1.00 to 1.01. Policies that defer jobs do delay them: mean slowdown is 2.06 for carbon-only
+and 2.54 for CEI-adaptive with deferral (see [Carbon and deferral](#carbon-and-deferral)).
 An optional setting makes hot nodes run slower (`results/e8_service_metrics.csv`).
 Mean slowdown by the speed lost at the hard threshold:
 
@@ -116,6 +153,95 @@ The setting is an assumption and starts at the same soft threshold as the SLA me
 twice the load, CEI-adaptive saves 1.3% with 58.1% violations and capped packing 8.8% with
 52.4%, against 49.8% violations for spread. Two of the 5 days have too few jobs for
 twice the load, so they use every job.
+
+## Carbon and deferral
+**Deferral roughly doubles CEI-adaptive's carbon saving in the paper's windows, but delays
+jobs, adds SLA violations and saves far less than capped packing.** With deferral, training
+jobs wait up to 4 hours while the grid's carbon intensity is above its median for the day.
+Savings are vs. spread, on the measured ERCOT day (`results/e2_ercot_final.csv` and
+`results/e13_carbon_controls.csv`, 10 windows):
+
+| Policy | Energy saving | Carbon saving | SLA violations | Mean wait, min | Mean slowdown |
+|---|---|---|---|---|---|
+| CEI-adaptive | 5.3% | 5.4% | 8.3% | 0 | 1.01 |
+| CEI-adaptive with deferral | 9.4% | 11.8% | 21.5% | 85 | 2.54 |
+| capped packing, 5 GPUs | 23.8% | 24.1% | 1.6% | 0 | 1.00 |
+| capped packing with deferral | 23.7% | 25.9% | 23.3% | 71 | 2.28 |
+
+**Most of the added saving in these windows is not from cleaner power.** Carbon per job is
+energy per job times the carbon intensity of that energy. On a log scale, 62% of the added
+saving comes from lower energy per job and 38% from lower carbon intensity. The energy part
+comes mostly from the controller: holding jobs back cools the cluster, and CEI-adaptive then
+gives energy more weight. With &lambda; held to the path it takes without deferral, deferral
+raises the energy saving from 5.3% to 6.2%, and not to 9.4%.
+
+**The gain is uneven across days.** Means of the 2 subsamples of each trace day:
+
+| Trace day (October 2017) | Carbon saving | With deferral | Added saving, points | Added violations, points |
+|---|---|---|---|---|
+| 10 | 3.6% | 8.5% | 4.9 | 6.3 |
+| 11 | 1.2% | 1.8% | 0.5 | 4.5 |
+| 12 | 8.0% | 12.8% | 4.8 | 10.7 |
+| 17 | 1.2% | 14.4% | 13.2 | 32.1 |
+| 18 | 10.4% | 18.8% | 8.4 | 12.4 |
+| mean of days [95% t interval] | 4.9% [-0.2, 10.0] | 11.3% [3.2, 19.3] | 6.4 [0.5, 12.2] | 13.2 [-0.5, 26.9] |
+
+**Over 49 trace days the gain is smaller but consistent.** Deferral adds 3.4 points of
+carbon saving [2.6, 4.3], from 3.4% to 6.8%, and lowers carbon on 45 of the 49 days. It adds
+2.6 points of violations [-0.8, 6.0]. Here 48% of the added saving comes from lower energy
+and 52% from lower carbon intensity (`results/e11_carbon_days.csv`; means of daily values
+with 95% bootstrap intervals over 11 weeks, except the split, which uses mean carbon and
+energy per job).
+
+All of the results above use one grid day, 2026-07-19.
+
+**Over a year of ERCOT days the gain holds with average emission factors, but shrinks to
+less than half with marginal ones.** Each of the 49 trace days was run on 73 grid days,
+every fifth day from December 2025 to November 2026 (`results/e12_grid_days.csv`). An
+average factor covers all generation. A marginal factor covers only the extra emissions
+from extra demand, which is closer to what moving a job changes. Savings vs. spread, with
+95% bootstrap intervals over trace weeks and grid days:
+
+| | CEI-adaptive | With deferral | Added by deferral, points |
+|---|---|---|---|
+| Energy | 3.4% [2.5, 4.2] | 4.6% [3.7, 5.5] | 1.2 [0.8, 1.7] |
+| Carbon, average factor | 3.5% [2.6, 4.3] | 6.4% [5.2, 7.5] | 2.9 [2.3, 3.6] |
+| Carbon, marginal factor | 3.4% [2.6, 4.2] | 4.6% [3.7, 5.6] | 1.2 [0.8, 1.7] |
+| SLA violations | 10.2% | 12.8% | 2.6 [-0.5, 5.7] |
+
+- With marginal factors, the added carbon saving equals the added energy saving: this rule,
+  which waits for a low average factor, gains almost nothing from the timing itself. The
+  marginal factor hardly changes with the hour (487 to 634 g/kWh by season and hour), while
+  the average factor ranges from 100 to 489 g/kWh over the year.
+- With average factors, deferral lowers carbon on 66 of the 73 grid days. The added saving
+  ranges from -1.8 to 8.6 points by grid day, and is smallest in spring (1.8) and largest
+  in winter (3.7).
+- The marginal factors are estimates, from a regression of hourly changes in emissions on
+  hourly changes in demand. They assume that thermal plants meet the extra demand. In hours
+  when wind or solar is curtailed, the true marginal factor is lower, and deferral into
+  those hours would save more than shown here.
+- Emission factors are lifecycle values per fuel, and battery discharge counts as zero.
+
+**Controls.** The same 49 trace days on 15 of the grid days (every 25th day,
+`results/e13_carbon_controls.csv`). On these days deferral adds slightly more than on all 73:
+
+| | Energy saving | Carbon saving, average factor | Carbon saving, marginal factor | SLA violations | Mean wait, min |
+|---|---|---|---|---|---|
+| CEI-adaptive | 3.4% | 3.5% | 3.4% | 10.2% | 0 |
+| with deferral | 5.0% | 7.2% | 5.0% | 13.2% | 51 |
+| with deferral, &lambda; held to its path without deferral | 3.4% | 5.6% | 3.4% | 11.1% | 51 |
+| with deferral that reads the grid 12 hours off | 3.8% | 3.7% | 3.8% | 10.6% | 35 |
+| capped packing, 5 GPUs | 22.5% | 22.8% | 22.5% | 5.9% | 0 |
+| capped packing with deferral | 22.2% | 24.1% | 22.2% | 13.8% | 42 |
+
+- The average-factor gain depends on the real grid signal. Deferral adds 3.7 points
+  [2.9, 4.6] with the true signal and 0.2 [-0.4, 0.8] with one that is 12 hours off. The
+  shifted signal also holds jobs back for less time.
+- The energy gain comes from the controller. With &lambda; held, deferral adds 0.0 points of
+  energy saving [-0.6, 0.4] and 2.0 points of average-factor carbon [1.2, 2.9].
+- Capped packing saves over three times as much carbon as CEI-adaptive with deferral, without
+  delaying jobs. Adding deferral to it gives 1.3 more points with average factors [0.7, 1.8],
+  none with marginal ones (-0.3 [-0.6, 0.1]), and 7.9 points more violations [2.0, 14.9].
 
 ## Changes since the paper
 The published numbers came from a version of `sim.py` with four defects, now fixed.
@@ -143,6 +269,10 @@ out the published map's "safe operating region", which has no stated definition.
 - `data/ercot_20260719_raw.csv` — measured ERCOT fuel mix, 2026-07-19,
   5-minute resolution (ERCOT public dashboard). Carbon intensity is derived
   with IPCC AR5 lifecycle emission factors in `experiments/run_all.py`.
+- `data/ercot_15min_2025-12_2026-11.csv.gz` — ERCOT generation by fuel for 365 days,
+  15-minute resolution, from ERCOT's Interval Generation by Fuel reports. October and
+  November 2026 are initial settlement values. `download_ercot.py` rebuilds it (needs
+  `pip install openpyxl`).
 - `experiments/run_all.py` — regenerates the paper's results:
   `python experiments/run_all.py [e1|e2|e3|e4|e5|tuned|convergence|sensitivity|all]`
     - `e1` &rarr; Table II (scheduler comparison, Philly)
@@ -153,7 +283,14 @@ out the published map's "safe operating region", which has no stated definition.
     - `convergence` &rarr; Section VI-C convergence readout (prints)
     - `sensitivity` &rarr; Table III (clip-floor / dead-band sweep) &rarr; `results/e6_sensitivity.csv`
 - `experiments/capped_packing.py` — the 5-GPU baseline and the 49 trace days. Not in the
-  paper, like the next three scripts.
+  paper, like the next seven scripts.
+- `experiments/carbon_breakdown.py` — splits deferral's carbon saving into energy and carbon
+  intensity, by trace day and over the 49 days.
+- `experiments/grid_days.py` — deferral on 73 ERCOT days, with average and marginal
+  emission factors.
+- `experiments/carbon_controls.py` — deferral against capped packing, with &lambda; held and
+  with a shifted grid signal.
+- `experiments/power_sensitivity.py` — energy savings with other power and thermal constants.
 - `experiments/failure_scenarios.py` — failures of other racks and of random nodes
   (`results/e7_failure_scenarios.csv`).
 - `experiments/migration_costs.py` — energy and downtime for migrations, node starts and
@@ -169,7 +306,8 @@ out the published map's "safe operating region", which has no stated definition.
 pip install -r requirements.txt
 python download_trace.py
 python experiments/run_all.py all
-for s in failure_scenarios service_metrics migration_costs capped_packing; do
+for s in failure_scenarios service_metrics migration_costs capped_packing carbon_breakdown grid_days \
+    carbon_controls power_sensitivity; do
   python experiments/$s.py
 done
 python experiments/make_figures.py

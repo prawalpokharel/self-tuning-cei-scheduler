@@ -4,7 +4,8 @@ e4b fails exactly the high-centrality tier that CEI avoids. This script fails
 the same number of nodes (8 of 40) at the same epoch, but also as
   - moved:  the central tier placed on 8 random nodes (5 placements), known to CEI,
             and failed. Every deterministic policy breaks ties towards low node
-            ids, so with the tier at nodes 0-7 the others fill it first.
+            ids, so with the tier at nodes 0-7 the others fill it first. This is
+            the fair comparison between CEI and policies that ignore the tier.
   - central 6h, central 18h: the same test 6 h and 18 h into the day (default: 12 h)
   - rack:   each of the four contiguous 8-node racks outside the central tier
   - random: eight nodes drawn uniformly from the whole cluster (5 draws per
@@ -25,6 +26,7 @@ sys.path.insert(0, ".")
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS, workloads  # noqa: E402
+from capped_packing import CappedCEI, CappedPacking  # noqa: E402
 from philly_adapter import load_philly  # noqa: E402
 from sim import CEI, BinPacking, Cluster, DefaultK8s, Spread, run  # noqa: E402
 
@@ -33,7 +35,9 @@ EPOCHS = {'central 6h': 72, 'central 18h': 216}     # the same test at other tim
 POLICIES = {'bin-packing': (BinPacking, {}), 'spread': (Spread, {}),
             'default-k8s': (DefaultK8s, {}),
             'CEI (no centrality)': (CEI, dict(lam=0.35, adaptive=True, gamma=0.0)),
-            'CEI-adaptive (full)': (CEI, dict(lam=0.35, adaptive=True))}
+            'CEI-adaptive (full)': (CEI, dict(lam=0.35, adaptive=True)),
+            'capped-5': (CappedPacking, dict(cap=5)),
+            'CEI-static-0.65 + cap 5': (CappedCEI, dict(lam=0.65))}
 
 
 def scenarios(window):

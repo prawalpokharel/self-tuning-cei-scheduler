@@ -345,3 +345,64 @@ def test_capped_cei_and_avoiding_the_central_tier():
     used[2], used[20] = 3, 2
     assert CappedPacking(Cluster(), 0, cap=5).place(job(0), used, None) == 2
     assert CappedPacking(Cluster(), 0, cap=5, avoid_central=True).place(job(0), used, None) == 20
+
+
+def test_carbon_split_separates_energy_from_intensity():
+    from carbon_breakdown import split
+    assert np.allclose(split(100, 40, 80, 32), (100, 0))       # less energy, same grid mix
+    assert np.allclose(split(100, 40, 100, 30), (0, 100))      # same energy, cleaner grid
+    assert np.allclose(split(100, 40, 90, 32.4), (50, 50))     # 10% less of each
+
+
+def test_marginal_factor_recovers_a_known_response():
+    """Gas meets every change in demand, so the marginal factor is gas's factor."""
+    import pandas as pd
+    from grid_days import EF, marginal_table
+    rng = np.random.default_rng(0)
+    days = pd.date_range('2026-01-01', periods=365).strftime('%Y-%m-%d')
+    df = pd.DataFrame({'date': np.repeat(days, 96), 'interval': np.tile(np.arange(96), 365)})
+    for fuel in list(EF) + ['WSL']:
+        df[fuel] = 100.0
+    demand = 2000 + 200 * rng.random(len(df))
+    df['Wind'], df['WSL'] = 300 * rng.random(len(df)), -50 * rng.random(len(df))
+    others = [f for f in EF if f != 'Gas']
+    df['Gas'] = demand - df[others + ['WSL']].sum(axis=1)
+    table, r2 = marginal_table(df)
+    assert np.allclose(table, EF['Gas']) and r2 > 0.999
+
+
+def test_grid_day_carbon_matches_the_simulator():
+    from grid_days import AVG, STARTS, charge, factors
+    start = STARTS[100]
+    g = factors(AVG, start, 288 * 6)
+    r = run(CEI, 0, jobs=sim.synthetic_workload(1), carbon=True, defer_thresh=300, adaptive=True,
+            record_power=True, carbon_fn=lambda t: g[t])
+    kwh, kg, _ = charge(np.array(r['ts_power']), start)
+    assert np.isclose(1000 * kwh / r['jobs_done'], r['energy_per_job'])
+    assert np.isclose(1000 * kg / r['jobs_done'], r['carbon_per_job'])
+
+
+def test_held_lambda_replays_the_recorded_run():
+    from carbon_controls import RecordingCEI, ReplayCEI
+    jobs, path = sim.synthetic_workload(2), []
+    a = run(RecordingCEI, 0, jobs=jobs, path=path, adaptive=True)
+    b = run(ReplayCEI, 0, jobs=jobs, path=path, adaptive=True)
+    c = run(CEI, 0, jobs=jobs, adaptive=True)
+    assert len(set(path)) > 3 and a['energy_per_job'] == b['energy_per_job'] == c['energy_per_job']
+    fixed = run(ReplayCEI, 0, jobs=jobs, path=[0.35], adaptive=True)      # a different path matters
+    assert fixed['energy_per_job'] != a['energy_per_job']
+
+
+def test_shifted_signal_is_twelve_hours_off():
+    from carbon_controls import signals
+    from grid_days import STARTS
+    for part, start in (('year', STARTS[10]), ('paper', 0)):
+        true, _, off, thresh = signals(part, start)
+        assert np.array_equal(off[:144], true[144:288]) and true[:288].min() < thresh < true[:288].max()
+
+
+def test_central_tier_placements_are_shared_and_not_the_low_nodes():
+    from capped_packing import tiers
+    a = tiers('2017-10-12')
+    assert a == tiers('2017-10-12') and len(set(a)) == 3
+    assert all(len(set(t)) == 8 and max(t) > 7 for t in a)

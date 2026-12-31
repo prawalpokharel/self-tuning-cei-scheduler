@@ -11,6 +11,9 @@ cap from the effect of the CEI score.
 
 Writes results/e10_capped_packing.csv: the paper's 10 windows and every trace day
 with enough work for the 0.35 load target and at least 200 sampled jobs (49 of 60).
+The central tier is failed at 12 h twice over: at nodes 0-7 (central_*), as in the paper,
+and placed on random nodes (moved_*, mean of 3 placements). Ties go to low node ids, so
+at nodes 0-7 the policies that ignore the tier fill it first, and moved_* is the fair one.
 """
 import datetime as dt
 import os
@@ -23,7 +26,9 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from Runall import WINDOWS  # noqa: E402
 from philly_adapter import load_philly, window_workload  # noqa: E402
-from sim import CEI, Scheduler, Spread, fit_nodes, run  # noqa: E402
+from sim import CEI, Cluster, Scheduler, Spread, fit_nodes, run  # noqa: E402
+
+PLACEMENTS = 3           # random positions of the central tier, the same for every policy
 
 
 class CappedPacking(Scheduler):
@@ -62,18 +67,28 @@ POLICIES = {'spread': (Spread, {}), 'CEI-adaptive': (CEI, dict(lam=0.35, adaptiv
             'CEI-adaptive + cap 5': (CappedCEI, dict(lam=0.35, adaptive=True))}
 
 
+def tiers(day):
+    seed = dt.date.fromisoformat(day).toordinal()
+    return [tuple(int(x) for x in np.random.default_rng([seed, k]).choice(40, 8, replace=False))
+            for k in range(PLACEMENTS)]
+
+
 def one(task):
     part, day, sub, jobs, policy = task
     cls, kw = POLICIES[policy]
     r = run(cls, seed=0, jobs=jobs, **kw)
     f = run(cls, seed=0, jobs=jobs, fail_epoch=144, **kw)
+    moved = [run(cls, seed=0, jobs=jobs, fail_epoch=144, cluster=Cluster(central_nodes=nodes), **kw)
+             for nodes in tiers(day)]
     return dict(part=part, day=day, subsample=sub, policy=policy, n_jobs=len(jobs),
                 energy_per_job=r['energy_per_job'], sla_viol=r['sla_viol'],
                 sla_viol_gpu_h=r['sla_viol_gpu_h'],
                 empty_node_h_per_job=r['empty_node_epochs'] / 12 / r['jobs_done'],
                 migrations_per_job=r['migrations'] / r['jobs_done'], wait_mean_min=r['wait_mean_min'],
                 jobs_unfinished=r['jobs_unfinished'],
-                central_jobs_lost=f['jobs_lost'], central_gpu_h_lost=f['gpu_h_lost'])
+                central_jobs_lost=f['jobs_lost'], central_gpu_h_lost=f['gpu_h_lost'],
+                moved_jobs_lost=np.mean([m['jobs_lost'] for m in moved]),
+                moved_gpu_h_lost=np.mean([m['gpu_h_lost'] for m in moved]))
 
 
 def week_bootstrap(x, n=10_000):
@@ -111,13 +126,15 @@ def main():
         print(f"\n{part}: {d.groupby(['day', 'subsample']).ngroups} windows\n{m.round(2).to_string()}")
 
     days = df[df.part == 'all days'].pivot(index='day', columns='policy')
-    energy, viol, lost = (days[c] for c in ('energy_per_job', 'sla_viol', 'central_gpu_h_lost'))
+    energy, viol, lost, moved = (days[c] for c in ('energy_per_job', 'sla_viol', 'central_gpu_h_lost',
+                                                   'moved_gpu_h_lost'))
     print("\nall days, difference from spread: mean of daily values [95% interval over weeks]")
     for p in POLICIES:
         if p != 'spread':
             print(f"{p:26s} saving % {week_bootstrap(100 * (1 - energy[p] / energy.spread))}"
                   f"  violations, points {week_bootstrap(viol[p] - viol.spread)}"
-                  f"  GPU-h lost, central failure {week_bootstrap(lost[p] - lost.spread)}")
+                  f"  GPU-h lost, central failure {week_bootstrap(lost[p] - lost.spread)}"
+                  f"  tier on random nodes {week_bootstrap(moved[p] - moved.spread)}")
 
 
 if __name__ == '__main__':
